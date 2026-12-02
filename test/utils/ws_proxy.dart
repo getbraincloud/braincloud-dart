@@ -5,15 +5,17 @@ import 'dart:io';
 class WebSocketProxy {
   final String remoteServerUrl;
   late HttpServer _proxyServer;
-  late WebSocket _clientSocket;
+  WebSocket? _clientSocket;
 
   WebSocketProxy(this.remoteServerUrl);
 
   /// Starts the proxy server on a specified port and returns the WebSocket
   /// connected to the local client.
-  void startProxy({int port = 8080}) async {
-    _proxyServer = await HttpServer.bind('localhost', port);
-    print('Proxy server running on ws://localhost:$port');
+  // Must be awaited: the client can't connect before the bind completes.
+  // IPv4 loopback explicitly - 'localhost' can resolve to ::1 first on Windows.
+  Future<void> startProxy({int port = 8080}) async {
+    _proxyServer = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
+    print('Proxy server running on ws://127.0.0.1:$port');
 
     // Listen for incoming WebSocket connections from the client
     _proxyServer.transform(WebSocketTransformer()).listen((WebSocket clientSocket) async {
@@ -26,7 +28,7 @@ class WebSocketProxy {
         print('Proxy connected to actual WebSocket server');
 
         // Forward messages from client to actual server
-        _clientSocket.listen(
+        clientSocket.listen(
           (message) {
             print('Message from client to actual server: $message');
             actualServerSocket.add(message);
@@ -45,15 +47,15 @@ class WebSocketProxy {
         actualServerSocket.listen(
           (message) {
             print('Message from actual server to client: $message');
-            _clientSocket.add(message);
+            clientSocket.add(message);
           },
           onError: (error) {
             print('Error on actual server socket: $error');
-            _clientSocket.close();
+            clientSocket.close();
           },
           onDone: () {
             print('Actual server socket closed');
-            _clientSocket.close();
+            clientSocket.close();
           },
         );
 
@@ -61,7 +63,7 @@ class WebSocketProxy {
         // return _clientSocket;
       } catch (error) {
         print('Failed to connect to actual WebSocket server: $error');
-        _clientSocket.close();
+        clientSocket.close();
       }
     });
 
@@ -70,13 +72,13 @@ class WebSocketProxy {
   /// Closes the proxy server and associated sockets
   Future<void> stopProxy() async {
     print('Stopping proxy server...');
-    await _proxyServer.close();
-    _clientSocket.close();
+    await _proxyServer.close(force: true);
+    await _clientSocket?.close();
   }
 
   /// Simulates a connection drop by closing the client and server connections
   void simulateConnectionDrop() {
     print('Simulating connection drop');
-    _clientSocket.close(); // Close the client connection
+    _clientSocket?.close(); // Close the client connection
   }
 }

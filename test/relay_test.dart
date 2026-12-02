@@ -266,11 +266,12 @@ void main() {
       await completer.future;
 
       // Put a time limit on this Future completer so we do not wait forever.
-      // NOTE: every test's own `timeout:` must stay LARGER than this 90s, or dart
+      // NOTE: every test's own `timeout:` must stay LARGER than this 150s, or dart
       // test kills the test first and all you get is a bare TimeoutException with an
       // isolate stack - the fail() below, which names the connection type, never runs.
-      await readyCompleter.future.timeout(Duration(seconds: 90), onTimeout: () {
-        print("${DateTime.now()}:TST-> Failing $type Test due to 90 timeout");
+      // 150s: the first relay test absorbs room-server spin-up, which takes 60-90s on internala.
+      await readyCompleter.future.timeout(Duration(seconds: 150), onTimeout: () {
+        print("${DateTime.now()}:TST-> Failing $type Test due to 150s timeout");
         fail("Relay $type test timed out");
       });
 
@@ -326,7 +327,7 @@ print(" converted bytes is $reloadedMask");
 
       expect(successCount, 4);
       expect(failureCount, 0);
-    }, timeout: Timeout.parse("120s"), onPlatform: {
+    }, timeout: Timeout.parse("180s"), onPlatform: {
       'browser': [Skip('Browser does not support Relay TCP connection, skipping')]
     });
 
@@ -339,7 +340,7 @@ print(" converted bytes is $reloadedMask");
 
       expect(successCount, 2);
       expect(failureCount, 1);
-    }, timeout: Timeout.parse("120s"),onPlatform: {
+    }, timeout: Timeout.parse("180s"),onPlatform: {
       'browser': [Skip('Browser does not support Relay UDP connection, skipping')]
     });
 
@@ -352,7 +353,7 @@ print(" converted bytes is $reloadedMask");
 
       expect(successCount, 4);
       expect(failureCount, 0);
-    }, timeout: Timeout.parse("120s"),onPlatform: {
+    }, timeout: Timeout.parse("180s"),onPlatform: {
       'browser': [Skip('Browser does not support Relay UDP connection, skipping')],      
     }, retry: 2); //Make retry once more for this test. Windows seem to fail more than others
 
@@ -368,7 +369,7 @@ print(" converted bytes is $reloadedMask");
 
       expect(successCount, 4);
       expect(failureCount, 0);
-    }, timeout: Timeout.parse("120s"));
+    }, timeout: Timeout.parse("180s"));
 
     test("FullFlow WebSocket", () async {
       roomAssignedDetectedCompleter = null;
@@ -414,7 +415,7 @@ print(" converted bytes is $reloadedMask");
       bcTest.bcWrapper.rttService.disableRTT();
 
       print("${DateTime.now()}:TST-> TCP Websocket completely done.");
-    }, timeout: Timeout.parse("120s"));
+    }, timeout: Timeout.parse("180s"));
 
     tearDownAll(() {
       bcTest.bcWrapper.relayService.disconnect();

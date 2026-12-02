@@ -15,25 +15,35 @@ import 'tuning_source.dart';
 
 const clientId = 'dart_plugin';
 const defaultCallbackPort = 23456;
-const scope = 'openid email builder_api team_info app_info team_read app_read app_create utility_read';
+const scope =
+    'openid email builder_api team_info app_info team_read app_read app_create utility_read';
 const pluginVersion = '6.1.1';
 // Picks this SDK's template team on the server (templateGameTeams).
 const templateEngine = 'dart';
 // Encodes the dev-machine session at rest, so tokens aren't plain text in the file.
-final _sessionKey = _hex('3c8e1a7f62d94b05e7a3f1c8920d6b4e15f7a28c9d03e6b1748fa25c0e9d7b36');
+final _sessionKey = _hex(
+  '3c8e1a7f62d94b05e7a3f1c8920d6b4e15f7a28c9d03e6b1748fa25c0e9d7b36',
+);
 
-Uint8List _hex(String s) =>
-    Uint8List.fromList([for (var i = 0; i < s.length; i += 2) int.parse(s.substring(i, i + 2), radix: 16)]);
+Uint8List _hex(String s) => Uint8List.fromList([
+  for (var i = 0; i < s.length; i += 2)
+    int.parse(s.substring(i, i + 2), radix: 16),
+]);
 
 final _random = Random.secure();
-Uint8List _randomBytes(int n) => Uint8List.fromList(List.generate(n, (_) => _random.nextInt(256)));
+Uint8List _randomBytes(int n) =>
+    Uint8List.fromList(List.generate(n, (_) => _random.nextInt(256)));
 
 String base64Url(List<int> bytes) => base64UrlEncode(bytes).replaceAll('=', '');
 
-String challenge(String verifier) => base64Url(sha256.convert(ascii.encode(verifier)).bytes);
+String challenge(String verifier) =>
+    base64Url(sha256.convert(ascii.encode(verifier)).bytes);
 
 String defaultSessionFile() {
-  final home = Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'] ?? '.';
+  final home =
+      Platform.environment['HOME'] ??
+      Platform.environment['USERPROFILE'] ??
+      '.';
   return p.join(home, '.braincloud', 'dart-setup.json');
 }
 
@@ -66,15 +76,16 @@ class SetupSession {
   Uint8List? tuningOverride;
   bool revealTuning = false;
 
-  SetupSession(String output,
-      {String? sessionFile,
-      this.callbackPort = defaultCallbackPort,
-      String serverUrl = '',
-      BuilderClient Function(String)? clientFactory})
-      : output = p.absolute(output),
-        sessionFile = sessionFile ?? defaultSessionFile(),
-        pinnedServer = serverUrl,
-        clientFactory = clientFactory ?? ((url) => BuilderClient(url)) {
+  SetupSession(
+    String output, {
+    String? sessionFile,
+    this.callbackPort = defaultCallbackPort,
+    String serverUrl = '',
+    BuilderClient Function(String)? clientFactory,
+  }) : output = p.absolute(output),
+       sessionFile = sessionFile ?? defaultSessionFile(),
+       pinnedServer = serverUrl,
+       clientFactory = clientFactory ?? ((url) => BuilderClient(url)) {
     _load();
     final info = project.read(this.output);
     if (info != null) this.serverUrl = info.serverUrl;
@@ -96,32 +107,53 @@ class SetupSession {
     status = '';
     state = 'logging_in';
     _save();
-    return client().authorizeUrl(clientId, redirectUri(), scope, _oauthState, challenge(_verifier));
+    return client().authorizeUrl(
+      clientId,
+      redirectUri(),
+      scope,
+      _oauthState,
+      challenge(_verifier),
+    );
   }
 
   void cancelLogin() {
     _verifier = '';
     _oauthState = '';
     error = '';
-    state = accessToken.isNotEmpty && builderKey.isNotEmpty ? 'logged_in' : 'logged_out';
+    state = accessToken.isNotEmpty && builderKey.isNotEmpty
+        ? 'logged_in'
+        : 'logged_out';
   }
 
-  Future<void> completeLogin(String? code, String? receivedState, String? oauthError) async {
+  Future<void> completeLogin(
+    String? code,
+    String? receivedState,
+    String? oauthError,
+  ) async {
     if (state != 'logging_in') return;
-    if (oauthError != null && oauthError.isNotEmpty) return _fail('Login was not completed ($oauthError).');
+    if (oauthError != null && oauthError.isNotEmpty)
+      return _fail('Login was not completed ($oauthError).');
     if (_oauthState.isEmpty || _oauthState != receivedState) {
       return _fail('OAuth state mismatch; aborting login for safety.');
     }
     try {
       final c = client();
-      accessToken = await c.exchangeCode(clientId, redirectUri(), code ?? '', _verifier);
+      accessToken = await c.exchangeCode(
+        clientId,
+        redirectUri(),
+        code ?? '',
+        _verifier,
+      );
       _verifier = '';
       _oauthState = '';
       final info = await c.userInfo(accessToken);
       email = info.email;
       teams = info.teams;
-      teamId = info.currentTeamId.isNotEmpty ? info.currentTeamId : (teams.isNotEmpty ? teams.first['id']! : '');
-      if (teamId.isEmpty) return _fail('No brainCloud team available for this account.');
+      teamId = info.currentTeamId.isNotEmpty
+          ? info.currentTeamId
+          : (teams.isNotEmpty ? teams.first['id']! : '');
+      if (teamId.isEmpty)
+        return _fail('No brainCloud team available for this account.');
       builderKey = await c.tempApiKey(accessToken, teamId);
       state = 'logged_in';
       error = '';
@@ -173,6 +205,7 @@ class SetupSession {
     _verifier = '';
     _oauthState = '';
     error = message.isEmpty ? 'Login failed.' : message;
+    stderr.writeln('brainCloud login failed: $error');
     state = 'logged_out';
     _save();
   }
@@ -231,15 +264,18 @@ class SetupSession {
       final appValue = await _credential(appId);
       final children = <project.ChildApp>[];
       for (final childId in childApps[appId] ?? const <String>[]) {
-        if (_isChildOf(childId, appId)) children.add((appId: childId, appValue: await _credential(childId)));
+        if (_isChildOf(childId, appId))
+          children.add((appId: childId, appValue: await _credential(childId)));
       }
       final current = project.read(output);
-      project.write(output,
-          appId: appId,
-          appValue: appValue,
-          children: children,
-          serverUrl: serverUrl,
-          appVersion: current?.appVersion ?? project.defaultAppVersion);
+      project.write(
+        output,
+        appId: appId,
+        appValue: appValue,
+        children: children,
+        serverUrl: serverUrl,
+        appVersion: current?.appVersion ?? project.defaultAppVersion,
+      );
       error = '';
       status = 'Saved ${_name(appId)} to ${p.basename(output)}.';
       _save();
@@ -264,7 +300,9 @@ class SetupSession {
         error = '${_name(id)} is already in ${p.basename(output)}.';
         return;
       }
-      final appValue = manualValue.isNotEmpty ? manualValue : await _credential(id);
+      final appValue = manualValue.isNotEmpty
+          ? manualValue
+          : await _credential(id);
       final children = [...current.children, (appId: id, appValue: appValue)];
       _writeChildren(current, children);
       error = '';
@@ -279,7 +317,10 @@ class SetupSession {
     try {
       final current = project.load(output);
       if (current == null) return;
-      _writeChildren(current, current.children.where((c) => c.appId != childId).toList());
+      _writeChildren(
+        current,
+        current.children.where((c) => c.appId != childId).toList(),
+      );
       error = '';
       status = 'Removed child ${_name(childId)}.';
       _save();
@@ -288,51 +329,80 @@ class SetupSession {
     }
   }
 
-  void _writeChildren(project.FullConfig current, List<project.ChildApp> children) {
-    project.write(output,
-        appId: current.appId,
-        appValue: current.appValue,
-        serverUrl: current.serverUrl,
-        appVersion: current.appVersion,
-        children: children);
+  void _writeChildren(
+    project.FullConfig current,
+    List<project.ChildApp> children,
+  ) {
+    project.write(
+      output,
+      appId: current.appId,
+      appValue: current.appValue,
+      serverUrl: current.serverUrl,
+      appVersion: current.appVersion,
+      children: children,
+    );
     // Manual children aren't remembered; their profile can't be fetched again.
     if (apps.isNotEmpty) {
-      childApps[current.appId] =
-          children.map((c) => c.appId).where((id) => _isChildOf(id, current.appId)).toList();
+      childApps[current.appId] = children
+          .map((c) => c.appId)
+          .where((id) => _isChildOf(id, current.appId))
+          .toList();
     }
   }
 
   bool _isChildOf(String childId, String parentId) =>
       apps.any((a) => a['id'] == childId && a['parentAppId'] == parentId);
 
-  Future<String> _credential(String appId) => client().appCredential(email, builderKey, teamId, appId);
+  Future<String> _credential(String appId) =>
+      client().appCredential(email, builderKey, teamId, appId);
 
   Future<void> refreshTemplates() async {
     if (!isLoggedIn()) return;
     try {
       try {
-        templates = await client().templateApps(email, builderKey, templateEngine);
-        stderr.writeln('Templates for "$templateEngine" on $serverUrl: ${templates.map((t) => t['name']).join(', ')}');
+        templates = await client().templateApps(
+          email,
+          builderKey,
+          templateEngine,
+        );
+        stderr.writeln(
+          'Templates for "$templateEngine" on $serverUrl: ${templates.map((t) => t['name']).join(', ')}',
+        );
       } catch (e) {
         // Server without a template team for this engine: use the default list.
-        stderr.writeln('No "$templateEngine" templates on $serverUrl, using the default list: $e');
+        stderr.writeln(
+          'No "$templateEngine" templates on $serverUrl, using the default list: $e',
+        );
         templates = await client().templateApps(email, builderKey, '');
       }
-      templatesError = templates.isNotEmpty ? '' : 'No templates are available yet.';
+      templatesError = templates.isNotEmpty
+          ? ''
+          : 'No templates are available yet.';
     } catch (_) {
       templates = [];
       templatesError = 'No templates are available yet.';
     }
   }
 
-  Future<void> createApp(String? appName, List<String> platforms, String templateAppId) async {
+  Future<void> createApp(
+    String? appName,
+    List<String> platforms,
+    String templateAppId,
+  ) async {
     final name = (appName ?? '').trim();
     if (name.isEmpty) {
       error = 'App name is required.';
       return;
     }
     try {
-      final appId = await client().createApp(email, builderKey, teamId, name, platforms, templateAppId);
+      final appId = await client().createApp(
+        email,
+        builderKey,
+        teamId,
+        name,
+        platforms,
+        templateAppId,
+      );
       await refreshApps();
       if (appId.isNotEmpty) {
         appNames[appId] = name;
@@ -345,17 +415,34 @@ class SetupSession {
 
   // ── Credentials section Save ───────────────────────────────────────
 
-  void saveSettings(String? url, String? appVersion, String? manualAppId, String? manualValue) {
-    final serverUrl = (url ?? '').trim().isEmpty ? project.defaultServerUrl : url!.trim();
-    final version = (appVersion ?? '').trim().isEmpty ? project.defaultAppVersion : appVersion!.trim();
+  void saveSettings(
+    String? url,
+    String? appVersion,
+    String? manualAppId,
+    String? manualValue,
+  ) {
+    final serverUrl = (url ?? '').trim().isEmpty
+        ? project.defaultServerUrl
+        : url!.trim();
+    final version = (appVersion ?? '').trim().isEmpty
+        ? project.defaultAppVersion
+        : appVersion!.trim();
     try {
       final appId = (manualAppId ?? '').trim();
       if (appId.isNotEmpty && (manualValue ?? '').isNotEmpty) {
         // Same app: keep its children. A different app starts without any.
-        final current = project.read(output)?.appId == appId ? project.load(output) : null;
+        final current = project.read(output)?.appId == appId
+            ? project.load(output)
+            : null;
         final children = current?.children ?? <project.ChildApp>[];
-        project.write(output,
-            appId: appId, appValue: manualValue!, children: children, serverUrl: serverUrl, appVersion: version);
+        project.write(
+          output,
+          appId: appId,
+          appValue: manualValue!,
+          children: children,
+          serverUrl: serverUrl,
+          appVersion: version,
+        );
       } else if (!project.rewrite(output, serverUrl, version)) {
         error = 'Select an app above, or enter an App ID and App Secret.';
         return;
@@ -375,11 +462,20 @@ class SetupSession {
   Future<void> refreshConfig(Map<String, String> env) async {
     final current = project.read(output);
     String pick(String key, String? fallback, String last) =>
-        (env[key] ?? '').isNotEmpty ? env[key]! : ((fallback ?? '').isNotEmpty ? fallback! : last);
+        (env[key] ?? '').isNotEmpty
+        ? env[key]!
+        : ((fallback ?? '').isNotEmpty ? fallback! : last);
     final appId = pick('BRAINCLOUD_APP_ID', current?.appId, '');
     final url = pick('BRAINCLOUD_SERVER_URL', current?.serverUrl, serverUrl);
-    final version = pick('BRAINCLOUD_APP_VERSION', current?.appVersion, project.defaultAppVersion);
-    if (appId.isEmpty) throw BuilderError('No app configured yet. Run setup first, or set BRAINCLOUD_APP_ID.');
+    final version = pick(
+      'BRAINCLOUD_APP_VERSION',
+      current?.appVersion,
+      project.defaultAppVersion,
+    );
+    if (appId.isEmpty)
+      throw BuilderError(
+        'No app configured yet. Run setup first, or set BRAINCLOUD_APP_ID.',
+      );
     final c = client(url);
     String appValue;
     final ciEmail = env['BRAINCLOUD_BUILDER_EMAIL'] ?? '';
@@ -388,7 +484,8 @@ class SetupSession {
     if (ciEmail.isNotEmpty && ciKey.isNotEmpty && ciTeam.isNotEmpty) {
       appValue = await c.appCredential(ciEmail, ciKey, ciTeam, appId);
     } else {
-      if (builderKey.isEmpty || teamId.isEmpty) throw BuilderError('Not logged in. Run setup first.');
+      if (builderKey.isEmpty || teamId.isEmpty)
+        throw BuilderError('Not logged in. Run setup first.');
       try {
         appValue = await c.appCredential(email, builderKey, teamId, appId);
       } catch (e) {
@@ -401,7 +498,9 @@ class SetupSession {
     }
     // Children keep their encoded profiles under the same tuning value; otherwise they're fetched again.
     var children = <project.ChildApp>[];
-    if (current != null && current.appId == appId && current.childIds.isNotEmpty) {
+    if (current != null &&
+        current.appId == appId &&
+        current.childIds.isNotEmpty) {
       project.FullConfig? loaded;
       try {
         loaded = project.load(output);
@@ -410,11 +509,14 @@ class SetupSession {
       }
       final existing = project.projectTuning(output);
       final override = tuningOverride;
-      final sameValue = override == null || (existing != null && sameTuning(existing, override));
+      final sameValue =
+          override == null ||
+          (existing != null && sameTuning(existing, override));
       if (loaded != null && sameValue) {
         children = loaded.children;
       } else {
-        final useCi = ciEmail.isNotEmpty && ciKey.isNotEmpty && ciTeam.isNotEmpty;
+        final useCi =
+            ciEmail.isNotEmpty && ciKey.isNotEmpty && ciTeam.isNotEmpty;
         for (final id in current.childIds) {
           try {
             final value = useCi
@@ -422,13 +524,22 @@ class SetupSession {
                 : await c.appCredential(email, builderKey, teamId, id);
             children.add((appId: id, appValue: value));
           } catch (_) {
-            throw BuilderError('Could not fetch child app $id again for the tuning value.');
+            throw BuilderError(
+              'Could not fetch child app $id again for the tuning value.',
+            );
           }
         }
       }
     }
-    project.write(output,
-        appId: appId, appValue: appValue, children: children, serverUrl: url, appVersion: version, tuning: tuningOverride);
+    project.write(
+      output,
+      appId: appId,
+      appValue: appValue,
+      children: children,
+      serverUrl: url,
+      appVersion: version,
+      tuning: tuningOverride,
+    );
   }
 
   // ── Tuning value ───────────────────────────────────────────────────
@@ -452,17 +563,20 @@ class SetupSession {
         try {
           children.add((appId: id, appValue: await _credential(id)));
         } catch (_) {
-          error = 'Could not fetch child app ${_name(id)} again. Remove it, change the value, then add it back.';
+          error =
+              'Could not fetch child app ${_name(id)} again. Remove it, change the value, then add it back.';
           return;
         }
       }
-      project.write(output,
-          appId: info.appId,
-          appValue: await _credential(info.appId),
-          children: children,
-          serverUrl: info.serverUrl,
-          appVersion: info.appVersion,
-          tuning: value);
+      project.write(
+        output,
+        appId: info.appId,
+        appValue: await _credential(info.appId),
+        children: children,
+        serverUrl: info.serverUrl,
+        appVersion: info.appVersion,
+        tuning: value,
+      );
       error = '';
       status = 'Updated the tuning value. Rebuild your app.';
     } catch (e) {
@@ -497,12 +611,15 @@ class SetupSession {
         'appId': info?.appId ?? '',
         'appName': info != null ? (appNames[info.appId] ?? '') : '',
         'children': [
-          for (final id in info?.childIds ?? const <String>[]) {'id': id, 'name': appNames[id] ?? ''}
+          for (final id in info?.childIds ?? const <String>[])
+            {'id': id, 'name': appNames[id] ?? ''},
         ],
         'appVersion': info?.appVersion ?? project.defaultAppVersion,
         'output': output,
         'fileName': p.basename(output),
-        'writtenAt': info != null ? File(output).lastModifiedSync().millisecondsSinceEpoch : 0,
+        'writtenAt': info != null
+            ? File(output).lastModifiedSync().millisecondsSinceEpoch
+            : 0,
         'gitignored': project.isIgnored(output),
       },
     };
@@ -515,7 +632,11 @@ class SetupSession {
         value.fillRange(0, value.length, 0);
       }
     }
-    out['tuning'] = {'present': tuning.present, 'matches': tuning.matches, 'value': shown};
+    out['tuning'] = {
+      'present': tuning.present,
+      'matches': tuning.matches,
+      'value': shown,
+    };
     revealTuning = false;
     status = '';
     return out;
@@ -532,8 +653,12 @@ class SetupSession {
     final out = Uint8List(length);
     var offset = 0;
     for (var n = 0; offset < length; n++) {
-      final counter = Uint8List(4)..buffer.asByteData().setUint32(0, n, Endian.little);
-      final block = Hmac(sha256, _sessionKey).convert([...salt, ...counter]).bytes;
+      final counter = Uint8List(4)
+        ..buffer.asByteData().setUint32(0, n, Endian.little);
+      final block = Hmac(
+        sha256,
+        _sessionKey,
+      ).convert([...salt, ...counter]).bytes;
       final take = min(block.length, length - offset);
       out.setRange(offset, offset + take, block);
       offset += block.length;
@@ -544,15 +669,17 @@ class SetupSession {
   void _save() {
     final file = sessionFile;
     if (file == null) return;
-    final plain = utf8.encode(jsonEncode({
-      'serverUrl': serverUrl,
-      'email': email,
-      'accessToken': accessToken,
-      'builderKey': builderKey,
-      'teamId': teamId,
-      'appNames': appNames,
-      'childApps': childApps,
-    }));
+    final plain = utf8.encode(
+      jsonEncode({
+        'serverUrl': serverUrl,
+        'email': email,
+        'accessToken': accessToken,
+        'builderKey': builderKey,
+        'teamId': teamId,
+        'appNames': appNames,
+        'childApps': childApps,
+      }),
+    );
     final salt = _randomBytes(16);
     final ks = _stream(salt, plain.length);
     for (var i = 0; i < plain.length; i++) {
@@ -560,7 +687,9 @@ class SetupSession {
     }
     try {
       Directory(p.dirname(file)).createSync(recursive: true);
-      File(file).writeAsStringSync(jsonEncode({'v': 1, 's': base64Encode(salt), 'd': base64Encode(plain)}));
+      File(file).writeAsStringSync(
+        jsonEncode({'v': 1, 's': base64Encode(salt), 'd': base64Encode(plain)}),
+      );
       if (!Platform.isWindows) Process.runSync('chmod', ['600', file]);
     } catch (_) {
       // Losing the session only means logging in again.
@@ -571,7 +700,8 @@ class SetupSession {
     final file = sessionFile;
     if (file == null || !File(file).existsSync()) return;
     try {
-      final stored = jsonDecode(File(file).readAsStringSync()) as Map<String, dynamic>;
+      final stored =
+          jsonDecode(File(file).readAsStringSync()) as Map<String, dynamic>;
       final data = base64Decode(stored['d'] as String);
       final ks = _stream(base64Decode(stored['s'] as String), data.length);
       for (var i = 0; i < data.length; i++) {
@@ -585,7 +715,9 @@ class SetupSession {
       builderKey = (s['builderKey'] ?? '') as String;
       teamId = (s['teamId'] ?? '') as String;
       appNames.addAll(((s['appNames'] ?? {}) as Map).cast<String, String>());
-      ((s['childApps'] ?? {}) as Map).forEach((k, v) => childApps[k as String] = (v as List).cast<String>());
+      ((s['childApps'] ?? {}) as Map).forEach(
+        (k, v) => childApps[k as String] = (v as List).cast<String>(),
+      );
       if (accessToken.isNotEmpty && builderKey.isNotEmpty) state = 'logged_in';
     } catch (_) {
       // Unreadable session: start logged out.

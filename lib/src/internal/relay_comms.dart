@@ -1082,7 +1082,15 @@ class RelayComms {
   /// TcpSocket
 
   void _connectTCPAsync(String host, int port) async {
-    _tcpClient = await Socket.connect(host, port);
+    try {
+      _tcpClient =
+          await Socket.connect(host, port, timeout: Duration(seconds: 10));
+    } catch (e) {
+      // Surface connect failures to onFailure instead of hanging the caller.
+      _clientRef.log("RELAY TCP connect to $host:$port failed: $e");
+      _queueSocketErrorEvent("Could not connect to Relay server $host:$port ($e)");
+      return;
+    }
     _tcpClient?.setOption(SocketOption.tcpNoDelay, true);
 
     _clientRef.log(

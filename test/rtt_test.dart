@@ -199,6 +199,13 @@ main() {
 
       if (bcTest.bcWrapper.rttService.isRTTEnabled()) {
         bcTest.bcWrapper.rttService.disableRTT();
+        // disableRTT only queues the disconnect; reconnecting the same session too
+        // soon can be rejected by the server with INVALID_SESSION.
+        while (bcTest.bcWrapper.rttService.getConnectionStatus() !=
+            RTTConnectionStatus.disconnected) {
+          await Future.delayed(Duration(milliseconds: 100));
+        }
+        await Future.delayed(Duration(seconds: 2));
       }
       void onRttSuccess(RTTCommandResponse data) {
         print("RTT Did get callback on success for RTT $data");
@@ -233,7 +240,7 @@ main() {
             {
               "protocol": "ws",
               "port": bcTest.ids.WSProxyPort,
-              "host": "localhost",
+              "host": "127.0.0.1",
               "ssl": false,
               "ca": "GoDaddy"
             }
@@ -242,7 +249,7 @@ main() {
       };
 
       // Start proxy server
-      proxyWSServer.startProxy(port: bcTest.ids.WSProxyPort);
+      await proxyWSServer.startProxy(port: bcTest.ids.WSProxyPort);
       print("[3] Got the proxyingWebSocket ready to interfere with it now.");
 
       // Register success and error callback manually as "enableRTT" is bypass here.
