@@ -329,7 +329,7 @@ print(" converted bytes is $reloadedMask");
       expect(failureCount, 0);
     }, timeout: Timeout.parse("180s"), onPlatform: {
       'browser': [Skip('Browser does not support Relay TCP connection, skipping')]
-    });
+    }, retry: 1); // First room launch of a run can stall server-side; a fresh lobby gets a room right away.
 
     // Purposefully set this in the middle of other test to ensure proper cleanup
     test("Invalid ACK", () async {
