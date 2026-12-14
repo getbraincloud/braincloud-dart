@@ -17,7 +17,7 @@ const clientId = 'dart_plugin';
 const defaultCallbackPort = 23456;
 const scope =
     'openid email builder_api team_info app_info team_read app_read app_create utility_read';
-const pluginVersion = '6.1.1';
+const pluginVersion = '6.2.0';
 // Picks this SDK's template team on the server (templateGameTeams).
 const templateEngine = 'dart';
 // Encodes the dev-machine session at rest, so tokens aren't plain text in the file.

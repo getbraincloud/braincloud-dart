@@ -22,7 +22,7 @@ const _securityHeaders = {
       "script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'",
 };
 
-const _landingCss = 'html,body{height:100%;margin:0}body{display:flex;align-items:center;justify-content:center;background:#121212;color:#fff;font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-align:center}main{display:flex;flex-direction:column;align-items:center;gap:12px;padding:24px}img{height:32px;margin-bottom:8px}h1{margin:0;font-size:1.25em;font-weight:400}p{margin:0}a{margin-top:4px;padding:6px 16px;border-radius:4px;background:#1565c0;color:#fff;font-size:14px;font-weight:500;letter-spacing:.03em;text-transform:uppercase;text-decoration:none}a:hover{background:#1976d2}';
+const _landingCss = 'html,body{height:100%;margin:0}body{display:flex;align-items:center;justify-content:center;background:#121212;color:#fff;font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-align:center}main{display:flex;flex-direction:column;align-items:center;gap:12px;padding:24px}img{height:32px;margin-bottom:8px}h1{margin:0;font-size:1.25em;font-weight:600;color:#009FFF}p{margin:0}a{margin-top:4px;padding:6px 16px;border-radius:4px;background:#1565c0;color:#fff;font-size:14px;font-weight:500;letter-spacing:.03em;text-transform:uppercase;text-decoration:none}a:hover{background:#1976d2}';
 
 String _escapeHtml(String s) =>
     s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
@@ -31,9 +31,9 @@ String _escapeHtml(String s) =>
 Future<String> _landingPage(bool ok, String target, String portalUrl) async {
   final logo = 'data:image/png;base64,${base64Encode(await _panelAsset('logo.png'))}';
   final body = ok
-      ? '<h1>Login approved.</h1><p>You can close this window and return to $target.</p>'
+      ? '<h1>Login approved</h1><p>You can close this window and return to $target.</p>'
           '<a href="${_escapeHtml(portalUrl)}">Continue to the Portal</a>'
-      : "<h1>Login didn't complete.</h1><p>Return to $target for details.</p>";
+      : "<h1>Login didn't complete</h1><p>Return to $target for details.</p>";
   return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
       '<title>brainCloud</title><style>$_landingCss</style></head><body><main><img src="$logo" alt="brainCloud">$body</main></body></html>';
 }
