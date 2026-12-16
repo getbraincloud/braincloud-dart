@@ -1,3 +1,12 @@
+## 6.2.0
+
+* Added lobby **Direct Connect**: players in a small lobby connect peer to peer instead of through a relay server, with the same relay API (see the README's Direct Connect sections)
+  * Added `enableDirectConnect`, `isDirectConnectEnabled`, `setDirectConnectLocalAddresses`, `getDirectConnectLocalAddresses`, `resumeDirect`, `enableDirectStatus` and `isDirectStatusEnabled` to the Relay service
+  * Added `connectFromRoomReady` and `tryGetConnectOptionsFromRoomReady`, which connect from a lobby's `ROOM_READY` to whichever server it launched, or peer to peer
+  * Added `RelayConnectionType.direct`, `isDirect()` and `connectionType`, and the `DIRECT_STATUS` system message
+  * Encryption (chacha20-poly1305) is compiled in only with `--dart-define=BRAINCLOUD_DIRECT_CONNECT_ENCRYPTION=true`; otherwise traffic is authenticated (hmac-sha256)
+* Fixed the RTT connection id being replaced by another player's `cxId` from RTT messages other than `CONNECT`
+
 ## 6.1.1
 
 * `dart run braincloud:setup` also writes `lib/braincloud_tuning.dart`. Call `braincloudBootstrap()` from it once in `main()` before `init()`
