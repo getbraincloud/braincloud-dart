@@ -27,6 +27,11 @@ main() {
   }
 
   test('report after RTT connects, and withdraw when turned off', () async {
+    // Direct connect is only deployed on internal for now
+    if (!bcTest.ids.url.contains('//api.internal.braincloudservers.com')) {
+      markTestSkipped('Direct connect is only on internal for now');
+      return;
+    }
     final relay = bcTest.bcWrapper.relayService;
     final probe = bcTest.bcWrapper.brainCloudClient.rttComms.directConnectProbe;
     relay.enableDirectConnect(true);

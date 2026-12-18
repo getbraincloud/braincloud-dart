@@ -325,6 +325,22 @@ void main() {
         '# brainCloud app config (generated)\n/bc_config.json\n/lib/$tuningFileName\n');
   });
 
+  test('gitignore entries use the file\'s line endings', () async {
+    Directory(p.join(dir.path, '.git')).createSync();
+    File(p.join(dir.path, 'pubspec.yaml')).writeAsStringSync('name: app\n');
+    final gitignore = File(p.join(dir.path, '.gitignore'));
+    gitignore.writeAsStringSync('build/\r\n# brainCloud app config (generated)\r\n/bc_config.json\r\n');
+    final output = p.join(dir.path, 'bc_config.json');
+    project.write(output, appId: '100', appValue: _secret);
+    expect(gitignore.readAsStringSync(),
+        'build/\r\n# brainCloud app config (generated)\r\n/lib/$tuningFileName\r\n/bc_config.json\r\n');
+
+    gitignore.writeAsStringSync('build/\r\n.dart_tool/');
+    project.write(output, appId: '100', appValue: _secret);
+    expect(gitignore.readAsStringSync(),
+        'build/\r\n.dart_tool/\r\n# brainCloud app config (generated)\r\n/bc_config.json\r\n/lib/$tuningFileName\r\n');
+  });
+
   test('--show-tuning prints the value; --tuning needs --refresh', () async {
     final output = p.join(dir.path, 'bc_config.json');
     project.write(output, appId: '100', appValue: _secret);

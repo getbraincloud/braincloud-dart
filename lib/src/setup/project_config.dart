@@ -252,12 +252,16 @@ void ensureIgnored(String file) {
       if (!_ignoredIn(lines, root, f)) '/${_relative(root, f)}'
   ];
   if (missing.isEmpty) return;
-  final header = existing.split('\n').indexWhere((l) => l.trim() == _ignoreHeader);
+  final eol = existing.contains('\r\n') ? '\r\n' : '\n'; // match the file's line endings
+  final all = existing.split('\n');
+  final header = all.indexWhere((l) => l.trim() == _ignoreHeader);
   if (header >= 0) {
-    final all = existing.split('\n')..insertAll(header + 1, missing);
+    final cr = eol == '\r\n' ? '\r' : '';
+    if (!all[header].endsWith(cr)) all[header] += cr;
+    all.insertAll(header + 1, missing.map((m) => '$m$cr'));
     gitignore.writeAsStringSync(all.join('\n'));
     return;
   }
-  final prefix = existing.isNotEmpty && !existing.endsWith('\n') ? '\n' : '';
-  gitignore.writeAsStringSync('$prefix$_ignoreHeader\n${missing.join('\n')}\n', mode: FileMode.append);
+  final prefix = existing.isNotEmpty && !existing.endsWith('\n') ? eol : '';
+  gitignore.writeAsStringSync('$prefix$_ignoreHeader$eol${missing.join(eol)}$eol', mode: FileMode.append);
 }
