@@ -6,7 +6,12 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:meta/meta.dart';
+
 import '/src/internal/braincloud_websocket.dart';
+import '/src/internal/direct/direct_connector.dart';
+import '/src/internal/direct/direct_mesh_transport.dart';
+import '/src/internal/server_call.dart';
 import '/src/braincloud_client.dart';
 import '/src/braincloud_relay.dart';
 import '/src/reason_codes.dart';
@@ -25,8 +30,153 @@ final Stopwatch _clock = Stopwatch()..start();
 
 const bool kIsWeb = bool.fromEnvironment('dart.library.js_util');
 
-class RelayComms {
+class RelayComms implements DirectMeshListener {
   final BrainCloudClient _clientRef;
+
+  // Direct connect: the running mesh, one still delivering END_MATCH, and a left match kept to resume
+  DirectMeshTransport? _mesh;
+  DirectMeshTransport? _closingMesh;
+  DirectConnection? _resumeTicket;
+  int _resumeTicketAtMs = 0;
+  int _resumeKeepMappingMs = 0;
+
+  /// How long a left direct match stays resumable.
+  static const int DIRECT_RESUME_WINDOW_MS = DirectMeshTransport.RESUME_WINDOW_MS;
+
+  /// Test hook: replaces DirectConnector as the source for connect(direct).
+  @visibleForTesting
+  DirectConnection? Function(String lobbyId)? takeDirectConnectionForTests;
+
+  /// Test hook: receives a direct connection's lobby calls instead of the client.
+  @visibleForTesting
+  void Function(ServerCall)? lobbyCallsForTests;
+
+  /// Test hook: connect without logging in.
+  @visibleForTesting
+  bool assumeAuthenticatedForTests = false;
+
+  /// Test hook: overrides this player's RTT connection id.
+  @visibleForTesting
+  String? cxIdForTests;
+
+  /// Test hooks: resume window and keep-mapping interval in place of the defaults.
+  @visibleForTesting
+  int resumeWindowMsForTests = 0;
+  @visibleForTesting
+  int keepMappingMsForTests = 0;
+  @visibleForTesting
+  int keepMappingsSentForTests = 0;
+
+  /// The running direct mesh, or null.
+  DirectMeshTransport? get mesh => _mesh;
+
+  /// Lobby of a resumable left match, or null.
+  String? get resumableDirectLobbyId => _resumeTicket?.lobbyId;
+
+  String? get _myCxId => cxIdForTests ?? _clientRef.rttConnectionID;
+
+  /// How this client is connecting or connected; invalid when neither.
+  RelayConnectionType get connectionType => _connectionType;
+
+  /// Retries peers lost to silence with this match's keys. False outside a running direct match.
+  bool resumeDirect() => _mesh?.resume(_clock.elapsedMilliseconds) ?? false;
+
+  // DIRECT_STATUS to the system callback; off by default
+  bool _directStatusEnabled = false;
+  String? _lastDirectStatusKey;
+  int _lastDirectStatusCheckMs = 0;
+  int _lastDirectStatusFireMs = 0;
+  // Change check interval, and refresh while timers move
+  static const int _DIRECT_STATUS_CHECK_MS = 100;
+  static const int _DIRECT_STATUS_REFRESH_MS = 1000;
+
+  static const String STAGE_NONE = "None";
+  static const String STAGE_GATHERING = "Gathering";
+  static const String STAGE_PUNCHING = "Punching";
+  static const String STAGE_REACHED = "Reached";
+  static const String STAGE_FAILED = "Failed";
+  static const String STAGE_CONNECTED = "Connected";
+
+  bool get directStatusEnabled => _directStatusEnabled;
+  set directStatusEnabled(bool value) {
+    _directStatusEnabled = value;
+    _lastDirectStatusKey = null;
+  }
+
+  static String _capitalized(String name) => name.isEmpty ? name : name[0].toUpperCase() + name.substring(1);
+
+  /// The DIRECT_STATUS message as it would be sent now. Never has addresses.
+  Map<String, dynamic> buildDirectConnectStatus() {
+    final probe = _clientRef.rttComms.directConnectProbe;
+    final report = probe.lastReport;
+    final nowMs = _clock.elapsedMilliseconds;
+    String stage;
+    String? lobbyId, lastEvent;
+    var msLeft = -1;
+    final peers = <DirectPeerStatus>[];
+    final mesh = _mesh;
+    if (mesh != null) {
+      stage = STAGE_CONNECTED;
+      lobbyId = mesh.lobbyId;
+      lastEvent = mesh.lastNote;
+      peers.addAll(mesh.peerStatuses(nowMs));
+    } else {
+      final connector = _clientRef.rttComms.directConnector;
+      stage = connector.state == DirectAttemptState.connected ? STAGE_REACHED : _capitalized(connector.state.name);
+      lobbyId = connector.lobbyId;
+      lastEvent = connector.lastNote;
+      msLeft = connector.msLeft;
+      for (final peer in connector.peers) {
+        peers.add(DirectPeerStatus(peer.cxId, peer.netId, peer.reached ? DirectPeerStatus.REACHED : DirectPeerStatus.PUNCHING,
+            peer.reached ? peer.roundTripMs : -1, -1));
+      }
+      peers.sort((a, b) => a.netId.compareTo(b.netId));
+    }
+    return {
+      "op": "DIRECT_STATUS",
+      "enabled": probe.enabled,
+      "networkTest": _capitalized(probe.state.name),
+      if (report != null) "natMapping": report.mapping,
+      "udp": report?.udp ?? false,
+      "stage": stage,
+      if (lobbyId != null) "lobbyId": lobbyId,
+      "msLeft": msLeft,
+      if (lastEvent != null) "lastEvent": lastEvent,
+      "peers": [
+        for (final peer in peers)
+          {
+            // profileId from the cxId, as other system messages carry it
+            if (peer.cxId.split(':').length == 3) "profileId": peer.cxId.split(':')[1],
+            "cxId": peer.cxId,
+            "netId": peer.netId,
+            "state": peer.state,
+            "rttMs": peer.roundTripMs,
+            "silentMs": peer.silentMs,
+          }
+      ],
+    };
+  }
+
+  // DIRECT_STATUS on change, or each second while timers move; opted-in games only
+  void _updateDirectConnectStatus() {
+    if (_registeredSystemCallback == null || !_directStatusEnabled) return;
+    final now = _clock.elapsedMilliseconds;
+    if (_lastDirectStatusKey != null && now - _lastDirectStatusCheckMs < _DIRECT_STATUS_CHECK_MS) return;
+    _lastDirectStatusCheckMs = now;
+
+    final status = buildDirectConnectStatus();
+    final key = [
+      status["enabled"], status["networkTest"], status["natMapping"], status["udp"], status["stage"],
+      status["lobbyId"], status["lastEvent"],
+      for (final peer in status["peers"] as List) "${peer["netId"]}:${peer["state"]}",
+    ].join('|');
+    final stage = status["stage"];
+    final timed = stage == STAGE_GATHERING || stage == STAGE_PUNCHING || stage == STAGE_CONNECTED;
+    if (key == _lastDirectStatusKey && !(timed && now - _lastDirectStatusFireMs >= _DIRECT_STATUS_REFRESH_MS)) return;
+    _lastDirectStatusKey = key;
+    _lastDirectStatusFireMs = now;
+    _queueSystemEvent(jsonEncode(status));
+  }
 
   static const MAX_PLAYERS = 40;
   static const INVALID_NET_ID = 40;
@@ -151,6 +301,29 @@ class RelayComms {
       RelayConnectOptions inOptions,
       SuccessCallback? inSuccess,
       FailureCallback? inFailure) async {
+    // Ignored while a direct match is connected, as in C#: replacing it would drop it without a resume ticket
+    if (_isConnected && _mesh != null) {
+      _clientRef.log("Relay: connect ignored: already connected directly to lobby ${_mesh!.lobbyId}");
+      return;
+    }
+    // Connecting again to a lobby whose direct connection is open: it carries on with the new callbacks
+    if (inConnectionType == RelayConnectionType.direct &&
+        _connectionType == RelayConnectionType.direct &&
+        _mesh?.lobbyId == inOptions.lobbyId) {
+      _connectOptions = inOptions;
+      _connectedSuccessCallback = inSuccess;
+      _connectionFailureCallback = inFailure;
+      return;
+    }
+    // Connecting again replaces a direct connection: peers are told it is leaving
+    final oldMesh = _mesh;
+    if (oldMesh != null) {
+      oldMesh.sendDisconnect();
+      oldMesh.closeNow();
+      _mesh = null;
+      _isConnected = false;
+      _events.clear();
+    }
     // First close any old connection, if any.
     if (_isConnected && _connectionType != RelayConnectionType.invalid) {
       _clientRef.log("RELAY Closing old ${_connectionType.name} connection");
@@ -185,11 +358,17 @@ class RelayComms {
     _tcpClient = null;
     _relayHostAddress = null;
 
-    if(!_clientRef.isAuthenticated()){
+    if (!_clientRef.isAuthenticated() && !assumeAuthenticatedForTests) {
+      _connectionType = RelayConnectionType.invalid;
       _clientRef.log("The user is not currently authenticated - cannot connect to Relay Server.");
 
-      _connectionFailureCallback!(900, ReasonCodes.noSession, {"error": "Invalid Session - Must be authenticated before connecting to Relay Server."});
+      _connectionFailureCallback?.call(900, ReasonCodes.noSession, {"error": "Invalid Session - Must be authenticated before connecting to Relay Server."});
 
+      return;
+    }
+
+    if (_connectionType == RelayConnectionType.direct) {
+      _connectDirect();
       return;
     }
 
@@ -227,19 +406,116 @@ class RelayComms {
     }
   }
 
+  // Takes over the socket, keys and peers of the lobby's direct connect attempt; no server
+  void _connectDirect() {
+    final lobbyId = _connectOptions.lobbyId;
+    var connection = takeDirectConnectionForTests != null
+        ? takeDirectConnectionForTests!(lobbyId)
+        : _clientRef.rttComms.directConnector.takeConnection(lobbyId);
+    if (connection == null && _resumeTicket?.lobbyId == lobbyId) {
+      // Resume a left match: own socket and keys, no new attempt
+      connection = _resumeTicket;
+      _resumeTicket = null;
+    } else {
+      _discardResumeTicket();
+    }
+    if (connection == null) {
+      _connectionType = RelayConnectionType.invalid;
+      _queueErrorEvent("Relay: no direct connection for lobby ${lobbyId.isEmpty ? "(none)" : lobbyId}"
+          ": the lobby's direct connect attempt did not succeed, its ROOM_READY has not arrived, or the connection was already used");
+      return;
+    }
+    final mesh = DirectMeshTransport(connection, _myCxId, this, _clientRef, lobbyCallsForTests)
+      ..pingIntervalMs = _pingIntervalMs;
+    _mesh = mesh;
+    _lastRecvTime = _clock.elapsed;
+    mesh.start(_clock.elapsedMilliseconds);
+  }
+
+  void _keepResumeTicket(DirectMeshTransport mesh) {
+    final ticket = mesh.resumeTicket;
+    if (ticket == null) return;
+    _discardResumeTicket();
+    _resumeTicket = ticket;
+    _resumeTicketAtMs = _clock.elapsedMilliseconds;
+    _resumeKeepMappingMs = _resumeTicketAtMs;
+  }
+
+  // Drops a kept match: socket and keys
+  void _discardResumeTicket() {
+    final ticket = _resumeTicket;
+    if (ticket == null) return;
+    ticket.socket.close();
+    ticket.session.clear();
+    _resumeTicket = null;
+  }
+
+  // Keeps the kept socket's router mapping open while resumable
+  void _keepResumeMappings() {
+    final ticket = _resumeTicket!;
+    final now = _clock.elapsedMilliseconds;
+    final interval = keepMappingMsForTests > 0 ? keepMappingMsForTests : DirectConnector.KEEP_MAPPING_MS;
+    if (now - _resumeKeepMappingMs < interval) return;
+    _resumeKeepMappingMs = now;
+    for (final peer in ticket.peers) {
+      DirectMeshTransport.sendKeepMapping(ticket.socket, peer.address);
+      ++keepMappingsSentForTests;
+    }
+  }
+
   void disconnect() {
     if (_isConnected) {
-      _send(_buildDisconnectRequest());
+      final mesh = _mesh;
+      if (mesh != null) {
+        mesh.sendDisconnect();
+      } else {
+        _send(_buildDisconnectRequest());
+      }
       _disconnect();
     }
   }
 
-  void endMatch(Map<String, dynamic> json) {
-    if (this._isConnected) {
-      this._send(_buildEndMatchRequest(json));
-      _endMatchRequested = true;
-    }
+  /// Closes every direct socket now, including a match kept to resume or one still delivering END_MATCH.
+  void dispose() {
+    _mesh?.closeNow();
+    _mesh = null;
+    _closingMesh?.closeNow();
+    _closingMesh = null;
+    _discardResumeTicket();
   }
+
+  void endMatch(Map<String, dynamic> json) {
+    if (!_isConnected) return;
+    final mesh = _mesh;
+    if (mesh != null) {
+      // The mesh raises END_MATCH locally too, as the relay echoes it
+      final refusal = mesh.endMatch(json, _clock.elapsedMilliseconds);
+      if (refusal != null && refusal.startsWith(DirectMeshTransport.END_MATCH_TOO_BIG)) {
+        // Not sent: as with an oversized send, end the connection and tell the game
+        mesh.sendDisconnect();
+        _disconnect();
+        _queueErrorEvent("Relay: EndMatch not sent: $refusal");
+        return;
+      }
+      // Otherwise ignored, as the relay ignores END_MATCH from a non-owner
+      if (refusal != null) _clientRef.log("Relay: EndMatch ignored: $refusal");
+    } else {
+      _send(_buildEndMatchRequest(json));
+    }
+    _endMatchRequested = true;
+  }
+
+  // ---- DirectMeshListener ----
+
+  @override
+  void onMeshSystem(String json) => _events.add(_Event(type: _EventType.meshSystem, message: json));
+
+  @override
+  void onMeshRelay(int netId, Uint8List packet) =>
+      _events.add(_Event(type: _EventType.meshRelay, netId: netId, data: packet));
+
+  @override
+  void onMeshError(String message) => _queueSocketErrorEvent(message);
 
   bool get isConnected => _isConnected;
 
@@ -253,6 +529,8 @@ class RelayComms {
 
   void registerSystemCallback(RelaySystemCallback inCallback) {
     this._registeredSystemCallback = inCallback;
+    // Resend the current DIRECT_STATUS next update
+    _lastDirectStatusKey = null;
   }
 
   void deregisterSystemCallback() {
@@ -301,6 +579,12 @@ class RelayComms {
       disconnect();
       _queueErrorEvent(
           "Relay Error: Packet is too big  ${inData.length} > max $MAX_PACKET_SIZE");
+      return;
+    }
+
+    final mesh = _mesh;
+    if (mesh != null) {
+      mesh.sendRelay(inData, inPlayerMask, inReliable, inOrdered, inChannel, _clock.elapsedMilliseconds);
       return;
     }
 
@@ -376,6 +660,7 @@ class RelayComms {
 
   void setPingInterval(int inIntervalSec) {
     this._pingIntervalMs = inIntervalSec * 1000;
+    _mesh?.pingIntervalMs = _pingIntervalMs;
   }
 
   String? getOwnerProfileId() {
@@ -417,6 +702,28 @@ class RelayComms {
 
   /// Callbacks responded to on the main thread
   update() {
+    _updateDirectConnectStatus();
+    final nowMs = _clock.elapsedMilliseconds;
+    // A direct connection that has ended, still delivering END_MATCH
+    final closing = _closingMesh;
+    if (closing != null && !closing.updateClosing(nowMs)) {
+      _keepResumeTicket(closing);
+      _closingMesh = null;
+    }
+    final window = resumeWindowMsForTests > 0 ? resumeWindowMsForTests : DIRECT_RESUME_WINDOW_MS;
+    if (_resumeTicket != null && (nowMs - _resumeTicketAtMs > window || _resumeTicket!.socket.isDead)) {
+      _discardResumeTicket();
+    }
+    if (_resumeTicket != null) _keepResumeMappings();
+
+    // The mesh reads its socket and runs its own peers, pings and resends
+    final mesh = _mesh;
+    if (mesh != null) {
+      mesh.update(nowMs);
+      final roundTripMs = mesh.roundTripMs;
+      if (roundTripMs >= 0) _ping = roundTripMs;
+    }
+
     // ** Resend connect request **
     // A UDP client needs to resend that until a confirmation is received that they are connected.
     // A subsequent connection request will just be ignored if already connected.
@@ -431,8 +738,8 @@ class RelayComms {
 
     Duration nowMS = _clock.elapsed;
     if (_isConnected) {
-      // Ping
-      if (nowMS.inMilliseconds - _lastPingTime >= _pingIntervalMs) {
+      // Ping; the mesh pings its peers itself
+      if (_mesh == null && nowMS.inMilliseconds - _lastPingTime >= _pingIntervalMs) {
         _sendPing();
       }
 
@@ -519,6 +826,13 @@ class RelayComms {
               _registeredSystemCallback!(jsonDecode(evt.message));
             }
             break;
+          case _EventType.meshSystem:
+            _onSystemMessage(evt.message);
+            break;
+          case _EventType.meshRelay:
+            // Without the length prefix, RELAY byte and header, as the relay's packets are delivered
+            _queueRelayEvent(evt.netId!, evt.data!.sublist(SIZE_OF_ACKID_MESSAGE));
+            break;
           case _EventType.relay:
             if (_registeredRelayCallback != null) {
               // Callback data without headers
@@ -572,6 +886,19 @@ class RelayComms {
 
       if (_udpClient != null) _udpClient?.close();
       _udpClient = null;
+    }
+
+    final mesh = _mesh;
+    if (mesh != null) {
+      // If the match just ended, update finishes delivering END_MATCH; mid-match, keep what a resume needs
+      _closingMesh?.closeNow();
+      _closingMesh = null;
+      _mesh = null;
+      if (mesh.close(_clock.elapsedMilliseconds, true)) {
+        _closingMesh = mesh;
+      } else {
+        _keepResumeTicket(mesh);
+      }
     }
 
     // cleanup UDP stuff
@@ -808,7 +1135,11 @@ class RelayComms {
       return;
     }
 
-    String jsonMessage = String.fromCharCodes(in_data.sublist(stringOffset));
+    _onSystemMessage(String.fromCharCodes(in_data.sublist(stringOffset)));
+  }
+
+  // A system message from the relay server, or raised by the direct mesh in the same format
+  void _onSystemMessage(String jsonMessage) {
     _clientRef.log("Relay System Msg: $jsonMessage ");
 
     Map<String, dynamic> parsedDict = jsonDecode(jsonMessage);
@@ -820,8 +1151,8 @@ class RelayComms {
           String cxId = parsedDict["cxId"];
           _cxIdToNetId[cxId] = netId;
           _netIdToCxId[netId] = cxId;
-          if (cxId == _clientRef.rttConnectionID && !_isConnected) {
-            _ownerCxId = parsedDict["ownerCxId"] as String;
+          if (cxId == _myCxId && !_isConnected) {
+            _ownerCxId = parsedDict["ownerCxId"] as String? ?? "";
             _isConnected = true;
             _resendConnectRequest = false;
             _queueConnectSuccessEvent(jsonMessage);
@@ -853,13 +1184,13 @@ class RelayComms {
         }
       case "MIGRATE_OWNER":
         {
-          _ownerCxId = parsedDict["cxId"] as String;
+          _ownerCxId = parsedDict["cxId"] as String? ?? "";
           break;
         }
       case "DISCONNECT":
         {
           String cxId = parsedDict["cxId"];
-          if (cxId == _clientRef.rttService.getRTTConnectionID()) {
+          if (cxId == _myCxId) {
             // We are the one that got disconnected!
             disconnect();
             _queueErrorEvent("Relay: Disconnected by server");
@@ -1247,7 +1578,15 @@ class RelayComms {
   void rawSend(Uint8List data) => _send(data);
 }
 
-enum RelayConnectionType { invalid, websocket, tcp, udp }
+enum RelayConnectionType {
+  invalid,
+  websocket,
+  tcp,
+  udp,
+
+  /// Peer to peer, without a relay server, once the lobby's direct connect attempt succeeds
+  direct,
+}
 
 enum _EventType {
   socketError,
@@ -1256,7 +1595,9 @@ enum _EventType {
   connectSuccess,
   connectFailure,
   relay,
-  system
+  system,
+  meshSystem,
+  meshRelay
 }
 
 class _Event {

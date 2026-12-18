@@ -695,6 +695,8 @@ class OperationParam {
   static OperationParam lobbyExtraJson = OperationParam("extraJson");
   static OperationParam lobbyTeamCode = OperationParam("teamCode");
   static OperationParam lobbyIdentifier = OperationParam("lobbyId");
+  static OperationParam lobbyCandidates = OperationParam("candidates");
+  static OperationParam lobbyPeers = OperationParam("peers");
   static OperationParam lobbyToTeamName = OperationParam("toTeamCode");
   static OperationParam lobbySignalData = OperationParam("signalData");
   static OperationParam lobbyConnectionId = OperationParam("cxId");
@@ -781,6 +783,33 @@ class OperationParam {
 
   //campaigns
   static OperationParam campaignOptionsJson = OperationParam("optionsJson");
+
+  // rtt direct connect
+  static OperationParam rttNatInfo = OperationParam("natInfo");
+
+  // relay system messages
+  static OperationParam relaySystemOp = OperationParam("op");
+  static OperationParam relaySystemCxId = OperationParam("cxId");
+  static OperationParam relaySystemNetId = OperationParam("netId");
+  static OperationParam relaySystemOwnerCxId = OperationParam("ownerCxId");
+  static OperationParam relaySystemProfileId = OperationParam("profileId");
+  static OperationParam relaySystemOwnerId = OperationParam("ownerId");
+  static OperationParam relaySystemVersion = OperationParam("version");
+  static OperationParam relaySystemData = OperationParam("data");
+
+  // DIRECT_STATUS
+  static OperationParam directStatusEnabled = OperationParam("enabled");
+  static OperationParam directStatusNetworkTest = OperationParam("networkTest");
+  static OperationParam directStatusNatMapping = OperationParam("natMapping");
+  static OperationParam directStatusUdp = OperationParam("udp");
+  static OperationParam directStatusStage = OperationParam("stage");
+  static OperationParam directStatusLobbyId = OperationParam("lobbyId");
+  static OperationParam directStatusMsLeft = OperationParam("msLeft");
+  static OperationParam directStatusLastEvent = OperationParam("lastEvent");
+  static OperationParam directStatusPeers = OperationParam("peers");
+  static OperationParam directStatusPeerState = OperationParam("state");
+  static OperationParam directStatusPeerRttMs = OperationParam("rttMs");
+  static OperationParam directStatusPeerSilentMs = OperationParam("silentMs");
 
   OperationParam(String value) {
     _value = value;

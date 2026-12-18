@@ -177,10 +177,24 @@ class RelayComms {
           _connectWebSocket(host, port, sslEnabled);
         }
         break;
+      case RelayConnectionType.direct:
+        // No UDP in a browser, so a web player is never in a direct lobby
+        _connectionType = RelayConnectionType.invalid;
+        _queueErrorEvent("Relay: direct connect is not available on the web");
+        break;
       default:
         break;
     }
   }
+
+  /// How this client is connecting or connected; invalid when neither.
+  RelayConnectionType get connectionType => _connectionType;
+
+  /// Direct connect is not available on the web.
+  bool resumeDirect() => false;
+
+  /// Kept for API parity; the web never sends DIRECT_STATUS.
+  bool directStatusEnabled = false;
 
   void disconnect() {
     if (_isConnected) {
@@ -447,6 +461,9 @@ int bytesToInt40(List<int> bytes) {
         [CL2RS_PING, (_lastPingTime >> 8) & 0xFF, _lastPingTime & 0xFF]);
     _send(data);
   }
+
+  /// No direct sockets on the web.
+  void dispose() {}
 
   void _disconnect() {
     _isConnected = false;
@@ -792,7 +809,16 @@ int bytesToInt40(List<int> bytes) {
   void rawSend(Uint8List data) => _send(data);
 }
 
-enum RelayConnectionType { invalid, websocket, tcp, udp, max }
+enum RelayConnectionType {
+  invalid,
+  websocket,
+  tcp,
+  udp,
+
+  /// Peer to peer; never available on the web
+  direct,
+  max
+}
 
 enum _EventType {
   socketError,

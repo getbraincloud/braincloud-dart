@@ -385,31 +385,42 @@ class BrainCloudClient {
   /// @param appVersion The version
   /// @return Future<ServerResponse>
   ///
-  void initializeWithApps(
-      {String serverURL = defaultServerURL,
-      required String defaultAppId,
-      Map<String, String>? appIdSecretMap,
-      Map<String, AppProfile>? appProfiles,
-      required String appVersion}) {
+  void initializeWithApps({
+    String serverURL = defaultServerURL,
+    required String defaultAppId,
+    Map<String, String>? appIdSecretMap,
+    Map<String, AppProfile>? appProfiles,
+    required String appVersion,
+  }) {
     final profiles = _profiles(appIdSecretMap, appProfiles);
-    String? error = initializeHelper(serverURL, profiles.containsKey(defaultAppId), defaultAppId, appVersion);
+    String? error = initializeHelper(
+      serverURL,
+      profiles.containsKey(defaultAppId),
+      defaultAppId,
+      appVersion,
+    );
 
     if (error != null) throw (error);
 
     // set up braincloud which does the message handling
-    _comms.initializeWithApps(serverURL, defaultAppId, {for (final e in profiles.entries) e.key: e.value.sign});
+    _comms.initializeWithApps(serverURL, defaultAppId, {
+      for (final e in profiles.entries) e.key: e.value.sign,
+    });
 
     _initialized = true;
   }
 
-  static Map<String, AppProfile> _profiles(Map<String, String>? appIdSecretMap, Map<String, AppProfile>? appProfiles) {
+  static Map<String, AppProfile> _profiles(
+    Map<String, String>? appIdSecretMap,
+    Map<String, AppProfile>? appProfiles,
+  ) {
     if ((appIdSecretMap == null) == (appProfiles == null)) {
       throw ArgumentError('Pass exactly one of appIdSecretMap or appProfiles.');
     }
     return appProfiles ??
         {
           for (final e in appIdSecretMap!.entries)
-            if (e.value.isNotEmpty) e.key: AppProfile.fromValue(e.value)
+            if (e.value.isNotEmpty) e.key: AppProfile.fromValue(e.value),
         };
   }
 
@@ -422,19 +433,27 @@ class BrainCloudClient {
   /// @param appVersion The version
   /// @return Future<ServerResponse>
   ///
-  void initialize(
-      {String? serverURL = defaultServerURL,
-      String? secretKey,
-      AppProfile? appProfile,
-      required String appId,
-      required String appVersion}) {
+  void initialize({
+    String? serverURL = defaultServerURL,
+    String? secretKey,
+    AppProfile? appProfile,
+    required String appId,
+    required String appVersion,
+  }) {
     serverURL = serverURL ?? defaultServerURL;
     if ((secretKey == null) == (appProfile == null)) {
       throw ArgumentError('Pass exactly one of secretKey or appProfile.');
     }
-    final profile = appProfile ?? (secretKey!.isEmpty ? null : AppProfile.fromValue(secretKey));
+    final profile =
+        appProfile ??
+        (secretKey!.isEmpty ? null : AppProfile.fromValue(secretKey));
 
-    String? error = initializeHelper(serverURL, profile != null, appId, appVersion);
+    String? error = initializeHelper(
+      serverURL,
+      profile != null,
+      appId,
+      appVersion,
+    );
 
     if (error != null) throw (error);
 
@@ -453,7 +472,9 @@ class BrainCloudClient {
   ///
   void initializeIdentity(String profileId, String anonymousId) {
     authenticationService.initialize(
-        profileId: profileId, anonymousId: anonymousId);
+      profileId: profileId,
+      anonymousId: anonymousId,
+    );
   }
 
   /// Shuts the brainCloud client down.
@@ -468,8 +489,9 @@ class BrainCloudClient {
   ///
   /// @return Future<ServerResponse>
   ///
-  void runCallbacks(
-      {BrainCloudUpdateType inUpdateType = BrainCloudUpdateType.all}) {
+  void runCallbacks({
+    BrainCloudUpdateType inUpdateType = BrainCloudUpdateType.all,
+  }) {
     update(inUpdateType: inUpdateType);
   }
 
@@ -544,7 +566,8 @@ class BrainCloudClient {
   }
 
   void registerAutoReconnectCallback(
-      AutoReconnectCallback autoReconnectCallback) {
+    AutoReconnectCallback autoReconnectCallback,
+  ) {
     _comms.registerAutoReconnectCallback(autoReconnectCallback);
   }
 
@@ -575,15 +598,24 @@ class BrainCloudClient {
   ///
   /// returns `Future<ServerResponse>`
   void registerFileUploadCallback(Function(ServerResponse) callBack) {
-    _comms.registerFileUploadCallbacks((a, b) {
-      var response = jsonDecode(b);
-      callBack(ServerResponse(
-          statusCode: response['status'], data: response['data']));
-    },
-        (a, statusCode, reasonCode, statusMessage) => callBack(ServerResponse(
-            statusCode: statusCode,
-            reasonCode: reasonCode,
-            error: statusMessage)));
+    _comms.registerFileUploadCallbacks(
+      (a, b) {
+        var response = jsonDecode(b);
+        callBack(
+          ServerResponse(
+            statusCode: response['status'],
+            data: response['data'],
+          ),
+        );
+      },
+      (a, statusCode, reasonCode, statusMessage) => callBack(
+        ServerResponse(
+          statusCode: statusCode,
+          reasonCode: reasonCode,
+          error: statusMessage,
+        ),
+      ),
+    );
   }
 
   /// Deregisters the file upload callback
@@ -652,6 +684,7 @@ class BrainCloudClient {
     _rttComms.disableRTT();
     _rsComms.disconnect();
     update();
+    _rsComms.dispose();
     authenticationService.clearSavedProfileId();
   }
 
@@ -849,18 +882,25 @@ class BrainCloudClient {
     final Completer<ServerResponse> completer = Completer();
 
     ServerCall sc = ServerCall(
-        ServiceName.heartBeat,
-        ServiceOperation.read,
-        null,
-        ServerCallback((response) {
+      ServiceName.heartBeat,
+      ServiceOperation.read,
+      null,
+      ServerCallback(
+        (response) {
           ServerResponse responseObject = ServerResponse.fromJson(response);
           completer.complete(responseObject);
-        }, (statusCode, reasonCode, statusMessage) {
-          completer.completeError(ServerResponse(
+        },
+        (statusCode, reasonCode, statusMessage) {
+          completer.completeError(
+            ServerResponse(
               statusCode: statusCode,
               reasonCode: reasonCode,
-              error: statusMessage));
-        }));
+              error: statusMessage,
+            ),
+          );
+        },
+      ),
+    );
 
     _comms.addToQueue(sc);
 
@@ -916,7 +956,11 @@ class BrainCloudClient {
   }
 
   String? initializeHelper(
-      String serverURL, bool hasAppProfile, String appId, String appVersion) {
+    String serverURL,
+    bool hasAppProfile,
+    String appId,
+    String appVersion,
+  ) {
     //set platform... defaults to web
     const bool kIsWeb = bool.fromEnvironment('dart.library.js_util');
 
@@ -959,8 +1003,9 @@ class BrainCloudClient {
     //setup region/country code
     if (Util.getCurrentCountryCode().isEmpty) {
       String locale = Intl.getCurrentLocale();
-      String countryCode =
-          locale.split('_').last; // Extract the country code from locale.
+      String countryCode = locale
+          .split('_')
+          .last; // Extract the country code from locale.
       Util.setCurrentCountryCode(countryCode);
     }
     return null;
@@ -981,8 +1026,9 @@ enum BrainCloudUpdateType {
 
   static BrainCloudUpdateType fromString(String s) {
     BrainCloudUpdateType type = BrainCloudUpdateType.values.firstWhere(
-        (e) => e.value == s,
-        orElse: () => BrainCloudUpdateType.all);
+      (e) => e.value == s,
+      orElse: () => BrainCloudUpdateType.all,
+    );
 
     return type;
   }

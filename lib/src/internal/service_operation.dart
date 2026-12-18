@@ -701,6 +701,7 @@ class ServiceOperation {
   // rtt
   static ServiceOperation requestClientConnection =
       ServiceOperation._("REQUEST_CLIENT_CONNECTION");
+  static ServiceOperation setNatInfo = ServiceOperation._("SET_NAT_INFO");
 
   // chat
   static ServiceOperation channelConnect =
@@ -777,6 +778,26 @@ class ServiceOperation {
       ServiceOperation._("GET_LOBBY_INSTANCES");
   static ServiceOperation getLobbyInstancesWithPingData =
       ServiceOperation._("GET_LOBBY_INSTANCES_WITH_PING_DATA");
+  // lobby direct connect
+  static ServiceOperation sendDirectConnectCandidates =
+      ServiceOperation._("SEND_DIRECT_CONNECT_CANDIDATES");
+  static ServiceOperation directConnectResult =
+      ServiceOperation._("DIRECT_CONNECT_RESULT");
+  static ServiceOperation roomKeepAlive = ServiceOperation._("ROOM_KEEP_ALIVE");
+  static ServiceOperation roomStopped = ServiceOperation._("ROOM_STOPPED");
+  // relay system messages
+  static ServiceOperation relayConnect = ServiceOperation._("CONNECT");
+  static ServiceOperation relayDisconnect = ServiceOperation._("DISCONNECT");
+  static ServiceOperation relayMigrateOwner = ServiceOperation._("MIGRATE_OWNER");
+  static ServiceOperation relayEndMatch = ServiceOperation._("END_MATCH");
+  static ServiceOperation relayDirectStatus = ServiceOperation._("DIRECT_STATUS");
+  // lobby events
+  static ServiceOperation roomReady = ServiceOperation._("ROOM_READY");
+  static ServiceOperation directConnect = ServiceOperation._("DIRECT_CONNECT");
+  static ServiceOperation directConnectCandidates =
+      ServiceOperation._("DIRECT_CONNECT_CANDIDATES");
+  static ServiceOperation directConnectFailed =
+      ServiceOperation._("DIRECT_CONNECT_FAILED");
 
   //ItemCatalog
   static ServiceOperation getCatalogItemDefinition =

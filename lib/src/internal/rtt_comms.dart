@@ -3,7 +3,11 @@ import 'dart:convert';
 import 'dart:core';
 import 'dart:typed_data';
 
+import 'package:meta/meta.dart';
+
 import '/src/internal/braincloud_websocket.dart';
+import '/src/internal/direct/direct_connector.dart';
+import '/src/internal/direct/nat_probe.dart';
 import '/src/internal/service_name.dart';
 import '/src/braincloud_client.dart';
 import '/src/reason_codes.dart';
@@ -18,7 +22,16 @@ final Stopwatch _clock = Stopwatch()..start();
 class RTTComms {
   final BrainCloudClient _clientRef;
 
-  RTTComms(this._clientRef);
+  RTTComms(this._clientRef) {
+    _natProbe = NatProbe(_clientRef);
+    _directConnector = DirectConnector(_clientRef, _natProbe);
+  }
+
+  late final NatProbe _natProbe;
+  late final DirectConnector _directConnector;
+
+  NatProbe get directConnectProbe => _natProbe;
+  DirectConnector get directConnector => _directConnector;
 
   /// Enables Real Time event for this session.
   /// Real Time events are disabled by default. Usually events
@@ -134,6 +147,8 @@ class RTTComms {
       // if (_webSocketStatus == WebsocketStatus.closed  && toProcessResponse.operation != RTTCommandOperation.disconnect ) {
       if (_webSocketStatus == WebsocketStatus.closed) {
         _rttConnectionStatus = RTTConnectionStatus.disconnecting;
+        _natProbe.onRttDisconnected();
+        _directConnector.onRttDisconnected();
         if (_connectionFailureCallback != null)
           try {
             _connectionFailureCallback!(RTTCommandResponse(
@@ -141,7 +156,7 @@ class RTTComms {
                 operation: RTTCommandOperation.error,
                 data: {
                   "error":
-                      "RTT Connection has been closed. Re-Enable RTT to re-establish connection : ${toProcessResponse.data}"
+                      "RTT Connection has been closed. Re-Enable RTT to re-establish connection : ${forFailureCallback(toProcessResponse)}"
                 }));
           } catch (e) {
             _clientRef.log(
@@ -150,6 +165,12 @@ class RTTComms {
           }
         disconnect();
         break;
+      }
+
+      // Direct connect events go to the library first; peers' addresses never reach the game
+      if (_directConnector.filterEvent(toProcessResponse.service,
+          toProcessResponse.operation, toProcessResponse.data)) {
+        continue;
       }
 
       // does this go to one of our registered service listeners?
@@ -169,6 +190,7 @@ class RTTComms {
           toProcessResponse.operation == RTTCommandOperation.connect) {
         _sinceLastHeartbeat = _clock.elapsed;
         _rttConnectionStatus = RTTConnectionStatus.connected;
+        _natProbe.onRttConnected();
         if (_connectedSuccessCallback != null)
           try {
             _connectedSuccessCallback!(toProcessResponse);
@@ -244,6 +266,8 @@ class RTTComms {
       }
     }
     _queuedRTTCommands.clear();
+    _natProbe.update();
+    _directConnector.update();
     if (_rttConnectionStatus == RTTConnectionStatus.connected) {
       if ((_clock.elapsed - _sinceLastHeartbeat) >= _heartBeatTime) {
         _sinceLastHeartbeat = _clock.elapsed;
@@ -263,6 +287,8 @@ class RTTComms {
   ///
 
   void disconnect() {
+    _natProbe.onRttDisconnected();
+    _directConnector.onRttDisconnected();
     _webSocket?.close();
 
     _rttConnectionID = "";
@@ -431,7 +457,8 @@ class RTTComms {
 
   void _onRecv(String inMessage) {
     if (_clientRef.loggingEnabled) {
-      _clientRef.log("RTT RECV: $inMessage");
+      // Direct connect pair keys and other players' addresses have no place in a log
+      _clientRef.log("RTT RECV: ${DirectConnector.redactForLog(inMessage)}");
     }
 
     Map<String, dynamic> response = jsonDecode(inMessage);
@@ -465,11 +492,10 @@ class RTTComms {
       _disconnectJson["severity"] = "ERROR";
     }
 
-    if (data.containsKey("cxId")) {
-      _rttConnectionID = data["cxId"];
-    }
-    if (data.containsKey("evs")) {
-      _rttEventServer = data["evs"];
+    // Only CONNECT carries this player's cxId; others, such as DIRECT_CONNECT_CANDIDATES, carry a peer's
+    if (operation == "CONNECT") {
+      if (data.containsKey("cxId")) _rttConnectionID = data["cxId"];
+      if (data.containsKey("evs")) _rttEventServer = data["evs"];
     }
 
     if (operation != "HEARTBEAT") {
@@ -486,6 +512,9 @@ class RTTComms {
     Map<String, dynamic> jsonData = jsonResponse["data"];
     List endpoints = jsonData["endpoints"];
     _rttHeaders = jsonData["auth"];
+    // Present only when direct connect is available to this app
+    final stun = jsonData["stun"];
+    _natProbe.setStunSection(stun is Map<String, dynamic> ? stun : null);
 
     if (_currentConnectionType == RTTConnectionType.websocket) {
       //   1st choice: websocket + ssl
@@ -533,6 +562,17 @@ class RTTComms {
         operation: RTTCommandOperation.error,
         data: jsonDecode(jsonError)));
   }
+
+  /// A queued message for the failure callback; never a direct connect one, which can hold other
+  /// players' addresses or pair keys.
+  static Object? forFailureCallback(RTTCommandResponse response) =>
+      DirectConnector.isDirectConnectEvent(response.operation)
+          ? "RTT connection closed"
+          : response.data;
+
+  /// For the tests: a message as if it had arrived from the event server.
+  @visibleForTesting
+  void receiveForTests(String message) => _onRecv(message);
 
   void addRTTCommandResponse(RTTCommandResponse inCommand) async {
     _queuedRTTCommands.add(inCommand);
