@@ -67,17 +67,60 @@ void main() {
     expect(tapped, [3]);
   });
 
-  test('a socket that keeps failing is given up as dead', () async {
+  test('sending every frame to a failing address backs off instead of killing the socket', () async {
+    final udp = await DirectUdp.bind();
+    final peer = await RawDatagramSocket.bind(LOOPBACK, 0);
+    addTearDown(() {
+      udp.close();
+      peer.close();
+    });
+    // As a Wi-Fi drop mid-match: 16 ms frames for 1.5 s
+    for (var i = 0; i < 94; ++i) {
+      udp.send(Uint8List(4), UNSENDABLE);
+      await sleep(16);
+    }
+    await settle(udp);
+    expect(udp.isDead || udp.isClosed, isFalse);
+    expect(udp.rebinds, lessThanOrEqualTo(8), reason: 'backed off 50 ms doubling to 1 s');
+    expect(udp.isBackingOff(UNSENDABLE), isTrue);
+    expect(udp.send(Uint8List.fromList([7]), StunEndpoint(LOOPBACK, peer.port)), isTrue,
+        reason: 'other addresses are not held back');
+    await sleep(50);
+    expect(peer.receive()?.data, [7]);
+  });
+
+  test('when its port is taken, it reopens on a new one', () async {
+    final udp = await DirectUdp.bind();
+    final peer = await RawDatagramSocket.bind(LOOPBACK, 0);
+    addTearDown(() {
+      udp.close();
+      peer.close();
+    });
+    final port = udp.port;
+    udp.bindForTests = (h, p) =>
+        p != 0 ? Future.error(const SocketException('in use', osError: OSError('in use', 48))) : RawDatagramSocket.bind(h, p);
+    udp.send(Uint8List(4), UNSENDABLE);
+    await settle(udp);
+    expect(udp.isDead, isFalse);
+    expect(udp.rebinds, 1);
+    expect(udp.port, isNot(port));
+    expect(udp.send(Uint8List.fromList([1]), StunEndpoint(LOOPBACK, peer.port)), isTrue);
+    await sleep(50);
+    expect(peer.receive()?.port, udp.port);
+  });
+
+  test('a socket that cannot be reopened at all is given up as dead', () async {
     final udp = await DirectUdp.bind();
     addTearDown(udp.close);
-    for (var i = 0; i <= DirectUdp.MAX_REBINDS && !udp.isDead; ++i) {
-      udp.send(Uint8List(4), UNSENDABLE);
-      await settle(udp);
+    udp.rebindGiveUpMsForTests = 200;
+    udp.bindForTests = (h, p) => Future.error(const SocketException('no', osError: OSError('down', 50)));
+    udp.send(Uint8List(4), UNSENDABLE);
+    for (var i = 0; i < 100 && !udp.isDead; ++i) {
+      await sleep(10);
     }
     expect(udp.isDead, isTrue);
     expect(udp.isClosed, isTrue);
-    expect(udp.rebinds, DirectUdp.MAX_REBINDS);
-    expect(udp.lastError, contains('failed ${DirectUdp.MAX_REBINDS} times'));
+    expect(udp.lastError, contains('could not reopen it: down (50)'));
     expect(udp.send(Uint8List(4), StunEndpoint(LOOPBACK, 9)), isFalse);
   });
 
