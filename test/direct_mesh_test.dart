@@ -490,6 +490,31 @@ void main() {
     }
   });
 
+  test('sends failing every frame through a network drop lose the peer, and the match still resumes', () async {
+    final ns = await lobby(2);
+    startAll(ns);
+    await pump();
+    final unsendable = StunEndpoint(InternetAddress('255.255.255.255'), 9);
+    ns[1].paused = true;
+    // 16 ms frames, each with a failed send, past the peer timeout
+    for (var i = 0; i < DirectMeshTransport.PEER_TIMEOUT_MS ~/ 100 + 20; ++i) {
+      ns[0].socket.send(Uint8List(4), unsendable);
+      await Future<void>.delayed(const Duration(milliseconds: 16));
+      now += 100;
+      ns[0].mesh.update(now);
+    }
+    expect(ns[0].socket.isDead, isFalse);
+    expect(ns[0].listener.ops('DISCONNECT').length, 1, reason: 'lost to silence, as C#');
+
+    ns[1].paused = false;
+    expect(ns[0].mesh.resume(now), isTrue);
+    await pump();
+    expect(ns[1].listener.ops('CONNECT').length, 3, reason: 'B takes A back');
+    ns[0].mesh.sendRelay(text('back'), bit(1), true, true, 0, now);
+    await pump();
+    expect(ns[1].listener.texts(0).last, 'back');
+  });
+
   test('a lost peer is taken back only when it resumes in a later epoch', () async {
     final ns = await lobby(2);
     startAll(ns);
