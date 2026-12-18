@@ -14,6 +14,7 @@ import '/src/internal/service_name.dart';
 import '/src/internal/service_operation.dart';
 import '/src/server_callback.dart';
 import 'direct_packet.dart';
+import 'direct_udp.dart';
 import 'stun_client.dart';
 
 const bool _kIsWeb = bool.fromEnvironment('dart.library.js_interop');
@@ -245,7 +246,7 @@ class NatProbe {
                 'the STUN host resolves to IPv6 addresses only, so this network looks IPv6-only; direct connect needs IPv4, so this player\'s lobbies will use the relay')
             : await measure(resolved.servers, token);
       } catch (e) {
-        report = NatReport(StunClient.MAPPING_UNKNOWN, false, null, e.toString());
+        report = NatReport(StunClient.MAPPING_UNKNOWN, false, null, DirectUdp.describeError(e));
       }
       report.generation = generation;
       _finished.add(report);
@@ -271,7 +272,7 @@ class NatProbe {
   /// Probes each STUN address from one throwaway socket. Takes up to a few seconds.
   static Future<NatReport> measure(List<StunEndpoint> servers, Uint8List? token) async {
     if (servers.isEmpty) return NatReport(StunClient.MAPPING_UNKNOWN, false, null, 'the STUN host has no IPv4 address');
-    final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+    final socket = await DirectUdp.bind();
     try {
       return summarize(await StunClient.probe(socket, servers, token));
     } finally {

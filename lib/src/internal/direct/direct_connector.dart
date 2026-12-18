@@ -8,6 +8,8 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:meta/meta.dart';
+
 import '/src/braincloud_client.dart';
 import '/src/internal/operation_param.dart';
 import '/src/internal/server_call.dart';
@@ -224,24 +226,30 @@ class DirectConnector {
   Iterable<DirectPeer> get peers => _peers.values;
 
   /// For the tests: the local addresses to offer, in place of the machine's own.
+  @visibleForTesting
   List<InternetAddress> Function()? localAddressesForTests;
 
   /// For the tests: the punching time allowed, in place of the one DIRECT_CONNECT gives.
+  @visibleForTesting
   int punchBudgetMsForTests = 0;
 
   /// For the tests: how often a connected attempt punches its peers, in place of KEEP_MAPPING_MS.
+  @visibleForTesting
   int keepMappingMsForTests = 0;
 
   /// For the tests: how long a punch is remembered, in place of PUNCH_RECORD_MS.
+  @visibleForTesting
   int punchRecordMsForTests = 0;
 
   /// For the tests: the socket's port, once it is open.
   int get port => _socket?.port ?? 0;
 
   /// For the tests: the attempt's socket, while it has one.
+  @visibleForTesting
   DirectUdp? get socketForTests => _socket;
 
   /// For the tests: how many received datagrams were opened.
+  @visibleForTesting
   int datagramsOpened = 0;
 
   /// For the tests: how many punches are remembered.
@@ -467,7 +475,7 @@ class DirectConnector {
       socket = await DirectUdp.bind();
     } catch (e) {
       if (attempt != _attempt) return;
-      _log('could not open a UDP socket ($e), so every peer is reported as not reached');
+      _log('could not open a UDP socket (${DirectUdp.describeError(e)}), so every peer is reported as not reached');
       _report();
       _fail();
       return;
@@ -484,9 +492,8 @@ class DirectConnector {
         final resolved = await NatProbe.resolve(host, port);
         if (resolved.servers.isNotEmpty && !socket.isClosed) {
           // One address is enough here: the mapping was classified by the network test
-          final results = await StunClient.probe(socket.socket, resolved.servers.sublist(0, 1), token,
-              attempts: 2, firstTimeoutMs: 300, incoming: socket.tap());
-          socket.untap();
+          final results =
+              await StunClient.probe(socket, resolved.servers.sublist(0, 1), token, attempts: 2, firstTimeoutMs: 300);
           for (final result in results) {
             if (result.mapped != null) {
               gathered.public = result.mapped;
@@ -497,13 +504,13 @@ class DirectConnector {
         }
       }
     } catch (e) {
-      gathered.detail = e.toString();
+      gathered.detail = DirectUdp.describeError(e);
     }
     if (includeLocal) {
       try {
         gathered.local = localForTests != null ? localForTests() : await _localAddresses();
       } catch (e) {
-        gathered.detail = '${gathered.detail != null ? "${gathered.detail}; " : ""}local addresses: $e';
+        gathered.detail = '${gathered.detail != null ? "${gathered.detail}; " : ""}local addresses: ${DirectUdp.describeError(e)}';
       }
     }
     // Only the current attempt's result: an earlier one's must not replace it
@@ -616,6 +623,13 @@ class DirectConnector {
   /// Called every frame from RTTComms.update().
   void update() {
     if (standAside) return;
+    final socket = _socket;
+    if (socket != null && socket.isDead) {
+      _log('the UDP socket failed (${socket.lastError}), so every peer not reached yet is reported as not reached');
+      _report();
+      _fail();
+      return;
+    }
     switch (_state) {
       case DirectAttemptState.gathering:
         _finishGathering();
@@ -705,6 +719,8 @@ class DirectConnector {
   }
 
   void _punchAt(DirectPeer peer, StunEndpoint address, int now) {
+    // Unroutable here, such as another network's local address: each failed send costs a rebind
+    if (_socket?.sendFailedTo(address) ?? false) return;
     final id = _nextPunchId = (_nextPunchId + 1) & 0xFFFFFFFF;
     _punches[id] = _Punch(peer, now);
     _sendTo(peer, PUNCH, id, address);
@@ -719,7 +735,6 @@ class DirectConnector {
     final session = _session, socket = _socket;
     if (session == null || socket == null) return;
     final packet = Uint8List.fromList([type, id >> 24, id >> 16, id >> 8, id]);
-    // A failed send is an address this network cannot route to, such as another network's local address
     socket.send(session.senderFor(peer.netId).seal(packet, 0, packet.length), address);
   }
 

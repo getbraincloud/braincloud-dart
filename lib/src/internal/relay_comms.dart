@@ -6,6 +6,8 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:meta/meta.dart';
+
 import '/src/internal/braincloud_websocket.dart';
 import '/src/internal/direct/direct_connector.dart';
 import '/src/internal/direct/direct_mesh_transport.dart';
@@ -42,20 +44,27 @@ class RelayComms implements DirectMeshListener {
   static const int DIRECT_RESUME_WINDOW_MS = DirectMeshTransport.RESUME_WINDOW_MS;
 
   /// Test hook: replaces DirectConnector as the source for connect(direct).
+  @visibleForTesting
   DirectConnection? Function(String lobbyId)? takeDirectConnectionForTests;
 
   /// Test hook: receives a direct connection's lobby calls instead of the client.
+  @visibleForTesting
   void Function(ServerCall)? lobbyCallsForTests;
 
   /// Test hook: connect without logging in.
+  @visibleForTesting
   bool assumeAuthenticatedForTests = false;
 
   /// Test hook: overrides this player's RTT connection id.
+  @visibleForTesting
   String? cxIdForTests;
 
   /// Test hooks: resume window and keep-mapping interval in place of the defaults.
+  @visibleForTesting
   int resumeWindowMsForTests = 0;
+  @visibleForTesting
   int keepMappingMsForTests = 0;
+  @visibleForTesting
   int keepMappingsSentForTests = 0;
 
   /// The running direct mesh, or null.
@@ -292,6 +301,11 @@ class RelayComms implements DirectMeshListener {
       RelayConnectOptions inOptions,
       SuccessCallback? inSuccess,
       FailureCallback? inFailure) async {
+    // Ignored while a direct match is connected, as in C#: replacing it would drop it without a resume ticket
+    if (_isConnected && _mesh != null) {
+      _clientRef.log("Relay: connect ignored: already connected directly to lobby ${_mesh!.lobbyId}");
+      return;
+    }
     // Connecting again to a lobby whose direct connection is open: it carries on with the new callbacks
     if (inConnectionType == RelayConnectionType.direct &&
         _connectionType == RelayConnectionType.direct &&
@@ -459,6 +473,15 @@ class RelayComms implements DirectMeshListener {
       }
       _disconnect();
     }
+  }
+
+  /// Closes every direct socket now, including a match kept to resume or one still delivering END_MATCH.
+  void dispose() {
+    _mesh?.closeNow();
+    _mesh = null;
+    _closingMesh?.closeNow();
+    _closingMesh = null;
+    _discardResumeTicket();
   }
 
   void endMatch(Map<String, dynamic> json) {
@@ -688,7 +711,9 @@ class RelayComms implements DirectMeshListener {
       _closingMesh = null;
     }
     final window = resumeWindowMsForTests > 0 ? resumeWindowMsForTests : DIRECT_RESUME_WINDOW_MS;
-    if (_resumeTicket != null && nowMs - _resumeTicketAtMs > window) _discardResumeTicket();
+    if (_resumeTicket != null && (nowMs - _resumeTicketAtMs > window || _resumeTicket!.socket.isDead)) {
+      _discardResumeTicket();
+    }
     if (_resumeTicket != null) _keepResumeMappings();
 
     // The mesh reads its socket and runs its own peers, pings and resends
@@ -1127,7 +1152,7 @@ class RelayComms implements DirectMeshListener {
           _cxIdToNetId[cxId] = netId;
           _netIdToCxId[netId] = cxId;
           if (cxId == _myCxId && !_isConnected) {
-            _ownerCxId = parsedDict["ownerCxId"] as String;
+            _ownerCxId = parsedDict["ownerCxId"] as String? ?? "";
             _isConnected = true;
             _resendConnectRequest = false;
             _queueConnectSuccessEvent(jsonMessage);
@@ -1159,7 +1184,7 @@ class RelayComms implements DirectMeshListener {
         }
       case "MIGRATE_OWNER":
         {
-          _ownerCxId = parsedDict["cxId"] as String;
+          _ownerCxId = parsedDict["cxId"] as String? ?? "";
           break;
         }
       case "DISCONNECT":

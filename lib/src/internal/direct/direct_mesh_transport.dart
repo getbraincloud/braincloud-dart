@@ -6,6 +6,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:meta/meta.dart';
+
 import '/src/braincloud_client.dart';
 import '/src/internal/operation_param.dart';
 import '/src/internal/server_call.dart';
@@ -236,9 +238,11 @@ class DirectMeshTransport {
   String get lobbyId => _lobbyId;
 
   /// Test hook: drops a datagram to a net id when it returns true.
+  @visibleForTesting
   bool Function(int netId, Uint8List packet)? dropForTests;
 
   /// Test hook: keep-mapping interval in place of KEEP_MAPPING_MS.
+  @visibleForTesting
   int keepMappingMsForTests = 0;
 
   bool get _isOwner => _ownerCxId == _myCxId;
@@ -485,6 +489,11 @@ class DirectMeshTransport {
     if (!_started || _closing) return;
     _receive(nowMs);
     if (_closing) return;
+    if (_socket.isDead) {
+      for (final peer in List.of(_peers)) {
+        _lose(peer, 'the UDP socket failed (${_socket.lastError})', false, nowMs);
+      }
+    }
 
     for (final peer in List.of(_peers)) {
       if (peer.lost) continue;
@@ -537,7 +546,7 @@ class DirectMeshTransport {
 
   /// Retries peers lost to silence (not ones that left) in a new epoch. False if there's none or the match ended.
   bool resume(int nowMs) {
-    if (!_started || _closing || _endMatchSent || _matchEnded) return false;
+    if (!_started || _closing || _endMatchSent || _matchEnded || _socket.isDead) return false;
     var any = false;
     for (final peer in _peers) {
       // A quiet peer may already have dropped this player: drop it too, then retry
@@ -763,6 +772,7 @@ class DirectMeshTransport {
   }
 
   /// Test hook: where this player sends to [netId].
+  @visibleForTesting
   StunEndpoint? peerAddressForTests(int netId) => _peersByNetId[netId]?.address;
 
   // Fresh channel and control ids; _connect raises CONNECT again

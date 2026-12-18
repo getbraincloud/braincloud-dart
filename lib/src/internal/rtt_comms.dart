@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:core';
 import 'dart:typed_data';
 
+import 'package:meta/meta.dart';
+
 import '/src/internal/braincloud_websocket.dart';
 import '/src/internal/direct/direct_connector.dart';
 import '/src/internal/direct/nat_probe.dart';
@@ -569,6 +571,7 @@ class RTTComms {
           : response.data;
 
   /// For the tests: a message as if it had arrived from the event server.
+  @visibleForTesting
   void receiveForTests(String message) => _onRecv(message);
 
   void addRTTCommandResponse(RTTCommandResponse inCommand) async {

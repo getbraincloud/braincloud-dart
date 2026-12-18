@@ -187,6 +187,39 @@ void main() {
     connection.socket.close();
   });
 
+  test('a candidate it cannot send to is dropped, and the attempt connects through the others', () async {
+    final a = newPlayer(CX_A), b = newPlayer(CX_B);
+    // As another LAN's address: Dart closes the socket on the failed send
+    final unsendable = InternetAddress('255.255.255.255');
+    b.connector.localAddressesForTests = () => [unsendable, LOOPBACK];
+    await start2(a, b);
+    await run(a, b);
+    expect(a.connector.state, DirectAttemptState.connected);
+    expect(b.connector.state, DirectAttemptState.connected);
+    expect(reported(a), {CX_B: true});
+    final socket = a.connector.socketForTests!;
+    expect(socket.sendFailedTo(StunEndpoint(unsendable, b.connector.port)), isTrue);
+    expect(socket.rebinds, 1, reason: 'not punched again');
+    expect(socket.isDead, isFalse);
+  });
+
+  test('a socket that dies fails the attempt at once, reporting no peer reached', () async {
+    final a = newPlayer(CX_A, budgetMs: 30000);
+    newPlayer(CX_B);
+    a.connector.onLobbyEvent('DIRECT_CONNECT', directConnect(0, CX_A, CIPHER, [CX_B, 1, KEY_AB]));
+    final clock = Stopwatch()..start();
+    while (a.connector.state != DirectAttemptState.punching && clock.elapsedMilliseconds < 3000) {
+      a.connector.update();
+      await sleep(5);
+    }
+    expect(a.connector.state, DirectAttemptState.punching);
+    a.connector.socketForTests!.killForTests();
+    a.connector.update();
+    expect(a.connector.state, DirectAttemptState.failed, reason: 'not at the 30 s deadline');
+    expect(reported(a), {CX_B: false});
+    expect(a.connector.socketForTests, isNull);
+  });
+
   test('a ROOM_READY for another lobby, or naming a server, does not hand over', () async {
     final a = newPlayer(CX_A), b = newPlayer(CX_B);
     await start2(a, b);

@@ -462,6 +462,9 @@ int bytesToInt40(List<int> bytes) {
     _send(data);
   }
 
+  /// No direct sockets on the web.
+  void dispose() {}
+
   void _disconnect() {
     _isConnected = false;
     _connectedSuccessCallback = null;

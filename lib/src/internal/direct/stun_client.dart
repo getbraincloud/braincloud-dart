@@ -8,6 +8,8 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'direct_udp.dart';
+
 /// An address and port; equal when both are.
 class StunEndpoint {
   final InternetAddress address;
@@ -128,10 +130,8 @@ class StunClient {
 
   /// Probes every server from one socket, so the ports they report tell a punchable NAT from a
   /// symmetric one. Takes up to [attempts] doublings of [firstTimeoutMs].
-  ///
-  /// Reads the socket itself unless [incoming] is given (a socket already being listened to).
-  static Future<List<StunResult>> probe(RawDatagramSocket socket, List<StunEndpoint> servers, Uint8List? token,
-      {int attempts = 3, int firstTimeoutMs = 400, Stream<Datagram>? incoming}) async {
+  static Future<List<StunResult>> probe(DirectUdp socket, List<StunEndpoint> servers, Uint8List? token,
+      {int attempts = 3, int firstTimeoutMs = 400}) async {
     final pending = <String, _Pending>{};
     final results = <StunEndpoint, StunResult>{};
     final sendErrors = <StunEndpoint, String>{};
@@ -148,43 +148,43 @@ class StunClient {
       if (results.length >= servers.length && waiting != null && !waiting.isCompleted) waiting.complete();
     }
 
-    final StreamSubscription sub = incoming != null
-        ? incoming.listen(onDatagram)
-        : socket.listen((event) {
-            if (event != RawSocketEvent.read) return;
-            for (Datagram? d = socket.receive(); d != null; d = socket.receive()) {
-              onDatagram(d);
-            }
-          });
-
+    final sub = socket.tap().listen(onDatagram);
     try {
       var timeout = firstTimeoutMs;
-      for (var attempt = 0; attempt < attempts && results.length < servers.length; ++attempt) {
+      for (var attempt = 0; attempt < attempts && results.length < servers.length && !socket.isClosed; ++attempt) {
         var sentThisAttempt = 0;
         for (final server in servers) {
           if (results.containsKey(server)) continue;
           final tx = Uint8List.fromList(List.generate(12, (_) => _random.nextInt(256)));
           pending[_key(tx, 0)] = _Pending(server, tx);
-          final error = _send(socket, buildRequest(tx, token), server);
+          final error = await _send(socket, buildRequest(tx, token), server);
           if (error == null) {
             sendErrors.remove(server);
             noRoute.remove(server);
             ++sentThisAttempt;
+          } else if (error.failed) {
+            // Retrying would close the socket again
+            results[server] = StunResult(server, null, 'could not send to it: ${error.message}', error.noRoute);
           } else {
             sendErrors[server] = error.message;
             if (error.noRoute) noRoute.add(server);
           }
         }
-        if (sentThisAttempt == 0) continue;
+        if (sentThisAttempt == 0) {
+          // Let a rebind after a failed send finish before the next attempt
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          continue;
+        }
 
         final waiting = allIn = Completer<void>();
         if (results.length < servers.length) {
-          await Future.any([waiting.future,Future<void>.delayed(Duration(milliseconds: timeout))]);
+          await Future.any([waiting.future, Future<void>.delayed(Duration(milliseconds: timeout))]);
         }
         timeout *= 2;
       }
     } finally {
       await sub.cancel();
+      socket.untap();
     }
 
     return [
@@ -216,19 +216,23 @@ class StunClient {
   }
 
   // Why a send failed (null when sent), and whether it was for want of a route
-  static ({String message, bool noRoute})? _send(RawDatagramSocket socket, Uint8List msg, StunEndpoint to) {
-    if (socket.address.type != to.address.type) {
-      return (message: 'AddressFamilyNotSupported', noRoute: true);
+  // [failed]: the OS refused it, so it would again
+  static Future<({String message, bool noRoute, bool failed})?> _send(
+      DirectUdp socket, Uint8List msg, StunEndpoint to) async {
+    if (socket.addressType != to.address.type) {
+      return (message: 'AddressFamilyNotSupported', noRoute: true, failed: true);
     }
-    try {
-      socket.send(msg, to.address, to.port);
-      return null;
-    } on SocketException catch (e) {
-      return (message: e.osError?.message ?? e.message, noRoute: _isNoRoute(e.osError?.errorCode));
-    } catch (e) {
-      // e.g. the socket was closed under a probe that was abandoned
-      return (message: e.toString(), noRoute: false);
+    // After another server's failed send
+    for (var i = 0; i < 20 && socket.isRebinding; ++i) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
     }
+    if (socket.send(msg, to)) return null;
+    // The error, if any, arrives in a microtask
+    await Future<void>.delayed(Duration.zero);
+    if (socket.sendFailedTo(to)) {
+      return (message: socket.lastError ?? 'send failed', noRoute: _isNoRoute(socket.lastErrorCode), failed: true);
+    }
+    return (message: socket.isClosed ? 'the socket is closed' : 'not sent', noRoute: false, failed: false);
   }
 
   // ENETUNREACH, EHOSTUNREACH and EAFNOSUPPORT on Linux/Android, Apple and Windows

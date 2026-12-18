@@ -6,6 +6,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:braincloud/src/internal/direct/direct_udp.dart';
 import 'package:braincloud/src/internal/direct/nat_probe.dart';
 import 'package:braincloud/src/internal/direct/stun_client.dart';
 import 'package:braincloud/src/internal/server_call.dart';
@@ -122,7 +123,7 @@ void main() {
 
   // Shorter timeouts than the library's, with room for a slow machine
   Future<List<StunResult>> probeWithToken(Uint8List? token, List<FakeStun> to) async {
-    final socket = await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final socket = await DirectUdp.bind(InternetAddress.loopbackIPv4);
     try {
       return await StunClient.probe(socket, [for (final s in to) s.endPoint], token, attempts: 3, firstTimeoutMs: 200);
     } finally {
@@ -274,6 +275,25 @@ void main() {
       expect(report.udp, isFalse);
       expect(report.detail, contains('could not send'));
       expect(clock.elapsedMilliseconds, lessThan(1000));
+    });
+
+    test('a failed send is reported, not thrown, and the other server still answers', () async {
+      final server = await start();
+      // A broadcast without broadcastEnabled: refused by the OS, which closes a Dart socket
+      final unsendable = StunEndpoint(InternetAddress('255.255.255.255'), 3478);
+      final socket = await DirectUdp.bind();
+      try {
+        final clock = Stopwatch()..start();
+        final results = await StunClient.probe(socket, [unsendable, server.endPoint], null, attempts: 3, firstTimeoutMs: 200);
+        expect(results[0].mapped, isNull);
+        expect(results[0].error, contains('could not send'));
+        expect(results[0].error, isNot(contains('address')));
+        expect(results[1].mapped, isNotNull, reason: errors(results));
+        expect(clock.elapsedMilliseconds, lessThan(1000), reason: 'not retried until the last attempt');
+        expect(socket.isDead, isFalse);
+      } finally {
+        socket.close();
+      }
     });
 
     test('no route to every address says the network looks IPv6-only', () {

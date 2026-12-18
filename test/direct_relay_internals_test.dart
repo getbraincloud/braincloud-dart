@@ -490,6 +490,62 @@ void main() {
       expect(stopsA, 1, reason: 'from the lowest net id');
     });
 
+    test('connect while connected directly is ignored, as in C#', () async {
+      final pair = track(await MeshPair.create());
+      pair.connect(pair.a);
+      pair.connect(pair.b);
+      await pair.pump(20);
+      expect(pair.a.isConnected, isTrue);
+      final mesh = pair.a.mesh;
+      var called = false;
+      pair.a.connect(RelayConnectionType.direct, RelayConnectOptions(false, '', 0, '', '1:other:1'),
+          (_) => called = true, (s, r, e) => called = true);
+      pair.a.connect(RelayConnectionType.websocket, RelayConnectOptions(false, 'relay.example', 9000, '', '1:lobby:1'),
+          (_) => called = true, (s, r, e) => called = true);
+      await pair.pump(10);
+      expect(pair.a.mesh, same(mesh));
+      expect(pair.a.connectionType, RelayConnectionType.direct);
+      expect(called, isFalse);
+      expect(pair.systemB, ['CONNECT', 'CONNECT'], reason: 'B never lost A');
+    });
+
+    test('resetCommunication closes a match kept to resume', () async {
+      final pair = track(await MeshPair.create());
+      pair.connect(pair.a);
+      pair.connect(pair.b);
+      await pair.pump(20);
+      pair.b.disconnect();
+      await pair.pump(5);
+      expect(pair.b.resumableDirectLobbyId, '1:lobby:1');
+      pair.b.dispose();
+      expect(pair.b.resumableDirectLobbyId, isNull);
+      expect(pair._b.isClosed, isTrue);
+    });
+
+    test('a resume ticket whose socket died is dropped', () async {
+      final pair = track(await MeshPair.create());
+      pair.connect(pair.a);
+      pair.connect(pair.b);
+      await pair.pump(20);
+      pair.b.disconnect();
+      await pair.pump(5);
+      pair._b.killForTests();
+      await pair.pump(1);
+      expect(pair.b.resumableDirectLobbyId, isNull);
+    });
+
+    test('CONNECT and MIGRATE_OWNER without an owner do not throw or drop later events', () {
+      final comms = RelayComms(BrainCloudClient(null))..cxIdForTests = '1:a:cx';
+      final ops = <String>[];
+      comms.registerSystemCallback((m) => ops.add(m!['op']));
+      comms.onMeshSystem('{"op":"CONNECT","cxId":"1:a:cx","netId":0}');
+      comms.onMeshSystem('{"op":"MIGRATE_OWNER"}');
+      comms.onMeshSystem('{"op":"CONNECT","cxId":"1:b:cx","ownerCxId":"1:b:cx","netId":1}');
+      comms.update();
+      expect(ops, ['CONNECT', 'MIGRATE_OWNER', 'CONNECT']);
+      expect(comms.getOwnerCxId(), '');
+    });
+
     test('connect direct with nothing taken over fails with a message', () async {
       final failures = <Object?>[];
       final comms = RelayComms(BrainCloudClient(null))..assumeAuthenticatedForTests = true;

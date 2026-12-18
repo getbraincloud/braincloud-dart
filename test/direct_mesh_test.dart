@@ -422,6 +422,30 @@ void main() {
     expect(connects[1]['ownerId'], 'a');
   });
 
+  test('a socket that dies loses every peer at once, and nothing resumes on it', () async {
+    final ns = await lobby(3);
+    startAll(ns);
+    await pump();
+    ns[0].socket.killForTests();
+    await pump(1);
+    expect(ns[0].listener.ops('DISCONNECT').map((m) => m['cxId']).toSet(), {CX[1], CX[2]});
+    expect(ns[0].mesh.resume(now), isFalse);
+  });
+
+  test('a failed send to one peer does not cut off the others', () async {
+    final ns = await lobby(2);
+    startAll(ns);
+    await pump();
+    // As a peer address that stops routing: Dart closes the socket on the failed send
+    ns[0].socket.send(Uint8List(4), StunEndpoint(InternetAddress('255.255.255.255'), 9));
+    await pump(10);
+    expect(ns[0].socket.rebinds, 1);
+    ns[1].mesh.sendRelay(text('still here'), bit(0), true, true, 0, now);
+    await pump();
+    expect(ns[0].listener.texts(1), ['still here']);
+    expect(ns[0].listener.ops('DISCONNECT'), isEmpty);
+  });
+
   test('a peer that never connects is given up, without a DISCONNECT', () async {
     final ns = await lobby(2);
     ns[0].mesh.start(now);
